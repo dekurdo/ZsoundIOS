@@ -326,238 +326,270 @@ struct FullPlayerView: View {
         .accessibilityLabel("File d'attente")
     }
 
+    private var sourceTitle: String { player.source?.title ?? "Zsound" }
+
+    private func artistNames(_ track: Track) -> String {
+        let names: [String] = track.resolvedArtists.map(\.name)
+        return names.isEmpty ? track.artist : names.joined(separator: " • ")
+    }
+
+    private func topBar(track: Track) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                Haptics.light()
+                nav.fullPlayerPresented = false
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.88))
+                    .frame(width: 44, height: 44)
+            }
+
+            Text(sourceTitle)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(.white.opacity(0.66))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+
+            Button {
+                Haptics.light()
+                nav.openTrackMenu(track)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.88))
+                    .frame(width: 44, height: 44)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+    }
+
+    private func centerStage(track: Track, artSide: CGFloat) -> some View {
+        ZStack {
+            if showLyrics {
+                FullPlayerLyricsContainer(
+                    lyrics: lyrics,
+                    isLoading: lyricsLoading,
+                    onSeek: { player.seek(to: $0) }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            } else {
+                FullPlayerArtworkStage(
+                    track: track,
+                    artSide: artSide,
+                    isPlaying: player.isPlaying,
+                    direction: player.trackChangeDirection,
+                    onNext: { player.next() },
+                    onPrevious: { player.previous() }
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: max(artSide + 12, 240))
+        .padding(.horizontal, 22)
+    }
+
+    private func titleRow(track: Track, palette p: ZSPalette) -> some View {
+        let isLiked: Bool = library.isLiked(track.id)
+        let activeTint: Color = p.isOLED ? Color.white : p.accentLight
+        let likeTint: Color = isLiked ? activeTint : Color.white.opacity(0.86)
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                MarqueeText(
+                    text: track.title,
+                    font: .system(size: 22, weight: .heavy),
+                    color: Color(hex: "F5F5F7")
+                )
+                .id("marquee-\(track.id)")
+
+                Button {
+                    Haptics.light()
+                    nav.openArtists(for: track)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(artistNames(track))
+                            .font(.system(size: 15.5, weight: .medium))
+                            .foregroundColor(.white.opacity(0.72))
+                            .lineLimit(1)
+                        if track.resolvedArtists.count > 1 {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.48))
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
+
+            HStack(spacing: 4) {
+                OfflineDownloadButton(track: track, compact: false, circleSize: 44)
+
+                Button {
+                    let liked = library.toggleLike(track)
+                    if liked { player.notifyLiked(track) }
+                    player.showToast(liked ? "Ajouté aux titres likés" : "Retiré des titres likés")
+                } label: {
+                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                        .font(.system(size: 23, weight: .medium))
+                        .foregroundColor(likeTint)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(PressScaleStyle(scale: 0.85))
+            }
+            .fixedSize()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 22)
+    }
+
+    private func transportBar() -> some View {
+        FullPlayerTransportBar(
+            isPlaying: player.isPlaying,
+            isBuffering: player.isBuffering && player.isLoading,
+            shuffle: player.shuffle,
+            repeatMode: player.repeatMode,
+            onToggleShuffle: { player.toggleShuffle() },
+            onPrevious: { player.previous() },
+            onTogglePlayPause: { player.togglePlayPause() },
+            onNext: { player.next() },
+            onCycleRepeat: { player.cycleRepeat() }
+        )
+        .padding(.horizontal, 18)
+        .padding(.top, 18)
+    }
+
+    private func bottomRow(track: Track, palette p: ZSPalette) -> some View {
+        HStack(spacing: 8) {
+            DynamicAudioOutputButton(
+                device: player.outputDevice,
+                palette: p,
+                showZSQuality: isZSQuality
+            )
+
+            Spacer(minLength: 4)
+
+            playerActions(track: track, palette: p)
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 20)
+        .padding(.bottom, 16)
+    }
+
+    private func lyricsPreview(_ lyr: LyricsResult, glow: Color) -> some View {
+        Button {
+            Haptics.light()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                showLyrics = true
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Paroles synchronisées")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.7))
+                }
+                ForEach(Array(lyr.lines.prefix(5).enumerated()), id: \.offset) { _, line in
+                    Text(line.text)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.88))
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(glow.opacity(0.32))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6)
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 32)
+    }
+
+    private func glowBackdrop(_ glow: Color, palette p: ZSPalette) -> some View {
+        let topAlpha: Double = p.isOLED ? 0.44 : 0.60
+        let midAlpha: Double = p.isOLED ? 0.16 : 0.24
+        return ZStack {
+            Color.black
+            if theme.dynamicGlow {
+                LinearGradient(
+                    stops: [
+                        .init(color: glow.opacity(topAlpha), location: 0.0),
+                        .init(color: glow.opacity(midAlpha), location: 0.44),
+                        .init(color: Color.black, location: 0.80),
+                        .init(color: Color.black, location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .animation(.easeOut(duration: 0.45), value: ambientColor)
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func playerColumn(track: Track, artSide: CGFloat, palette p: ZSPalette) -> some View {
+        VStack(spacing: 0) {
+            Capsule()
+                .fill(Color.white.opacity(0.24))
+                .frame(width: 36, height: 4)
+                .padding(.top, 10)
+
+            topBar(track: track)
+            Spacer(minLength: 18)
+            centerStage(track: track, artSide: artSide)
+            Spacer(minLength: 22)
+            titleRow(track: track, palette: p)
+
+            FullPlayerSeekSection { targetTime in
+                player.seek(to: targetTime)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+
+            transportBar()
+            bottomRow(track: track, palette: p)
+        }
+    }
+
+    // Split into sections on purpose: as one expression the Swift type checker times out.
+    private func playerPage(size: CGSize, glow: Color, palette p: ZSPalette) -> some View {
+        let artSide: CGFloat = max(230, min(size.width - 44, size.height * 0.48))
+        return Group {
+            if let track {
+                ScrollView(.vertical, showsIndicators: false) {
+                    playerColumn(track: track, artSide: artSide, palette: p)
+                        .frame(minHeight: size.height)
+
+                    if let lyr = lyrics, !lyr.lines.isEmpty, !showLyrics {
+                        lyricsPreview(lyr, glow: glow)
+                    }
+                }
+                .frame(width: size.width, height: size.height)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .background { glowBackdrop(glow, palette: p) }
+    }
+
     var body: some View {
         let p = theme.palette
-        let activeGlow = ambientColor ?? Color(hex: "1C1C24")
+        let glow: Color = ambientColor ?? Color(hex: "1C1C24")
         GeometryReader { geo in
-            let artSide = max(230, min(geo.size.width - 44, geo.size.height * 0.48))
-            Group {
-                if let track {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            Capsule()
-                                .fill(Color.white.opacity(0.24))
-                                .frame(width: 36, height: 4)
-                                .padding(.top, 10)
-
-                            // Top Bar (calm, minimal, breathable)
-                            HStack(spacing: 8) {
-                                Button {
-                                    Haptics.light()
-                                    nav.fullPlayerPresented = false
-                                } label: {
-                                    Image(systemName: "chevron.down")
-                                        .font(.system(size: 19, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.88))
-                                        .frame(width: 44, height: 44)
-                                }
-
-                                Text(player.source?.title ?? "Zsound")
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundColor(.white.opacity(0.66))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
-
-                                Button {
-                                    Haptics.light()
-                                    nav.openTrackMenu(track)
-                                } label: {
-                                    Image(systemName: "ellipsis")
-                                        .font(.system(size: 19, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.88))
-                                        .frame(width: 44, height: 44)
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-
-                            Spacer(minLength: 18)
-
-                            // Center Stage: Heroic Full-Width Artwork <-> Synced Lyrics
-                            ZStack {
-                                if showLyrics {
-                                    FullPlayerLyricsContainer(
-                                        lyrics: lyrics,
-                                        isLoading: lyricsLoading,
-                                        onSeek: { player.seek(to: $0) }
-                                    )
-                                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                                } else {
-                                    FullPlayerArtworkStage(
-                                        track: track,
-                                        artSide: artSide,
-                                        isPlaying: player.isPlaying,
-                                        direction: player.trackChangeDirection,
-                                        onNext: { player.next() },
-                                        onPrevious: { player.previous() }
-                                    )
-                                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: max(artSide + 12, 240))
-                            .padding(.horizontal, 22)
-
-                            Spacer(minLength: 22)
-
-                            // Clean Spotify-inspired hierarchy: Title/Artist left, Download + Like right
-                            HStack(alignment: .center, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    MarqueeText(
-                                        text: track.title,
-                                        font: .system(size: 22, weight: .heavy),
-                                        color: Color(hex: "F5F5F7")
-                                    )
-                                    .id("marquee-\(track.id)")
-
-                                    Button {
-                                        Haptics.light()
-                                        nav.openArtists(for: track)
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            let artistDisplay = track.resolvedArtists.isEmpty
-                                                ? track.artist
-                                                : track.resolvedArtists.map(\.name).joined(separator: " • ")
-                                            Text(artistDisplay)
-                                                .font(.system(size: 15.5, weight: .medium))
-                                                .foregroundColor(.white.opacity(0.72))
-                                                .lineLimit(1)
-                                            if track.resolvedArtists.count > 1 {
-                                                Image(systemName: "chevron.right")
-                                                    .font(.system(size: 11, weight: .semibold))
-                                                    .foregroundColor(.white.opacity(0.48))
-                                            }
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                                .clipped()
-
-                                HStack(spacing: 4) {
-                                    OfflineDownloadButton(track: track, compact: false, circleSize: 44)
-
-                                    Button {
-                                        let liked = library.toggleLike(track)
-                                        if liked { player.notifyLiked(track) }
-                                        player.showToast(liked ? "Ajouté aux titres likés" : "Retiré des titres likés")
-                                    } label: {
-                                        Image(systemName: library.isLiked(track.id) ? "heart.fill" : "heart")
-                                            .font(.system(size: 23, weight: .medium))
-                                            .foregroundColor(library.isLiked(track.id) ? (p.isOLED ? .white : p.accentLight) : .white.opacity(0.86))
-                                            .frame(width: 44, height: 44)
-                                    }
-                                    .buttonStyle(PressScaleStyle(scale: 0.85))
-                                }
-                                .fixedSize()
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 22)
-
-                            // Ultra-thin 3pt White Seek Scrubber
-                            FullPlayerSeekSection { targetTime in
-                                player.seek(to: targetTime)
-                            }
-                            .padding(.horizontal, 22)
-                            .padding(.top, 18)
-
-                            // 5 Centered Main Transport Controls
-                            FullPlayerTransportBar(
-                                isPlaying: player.isPlaying,
-                                isBuffering: player.isBuffering && player.isLoading,
-                                shuffle: player.shuffle,
-                                repeatMode: player.repeatMode,
-                                onToggleShuffle: { player.toggleShuffle() },
-                                onPrevious: { player.previous() },
-                                onTogglePlayPause: { player.togglePlayPause() },
-                                onNext: { player.next() },
-                                onCycleRepeat: { player.cycleRepeat() }
-                            )
-                            .padding(.horizontal, 18)
-                            .padding(.top, 18)
-
-                            // Clean Bottom Row: non-truncated Audio Output + • ZS Quality left, Lyrics/Sleep/Queue right
-                            HStack(spacing: 8) {
-                                DynamicAudioOutputButton(
-                                    device: player.outputDevice,
-                                    palette: p,
-                                    showZSQuality: isZSQuality
-                                )
-
-                                Spacer(minLength: 4)
-
-                                playerActions(track: track, palette: p)
-                            }
-                            .padding(.horizontal, 22)
-                            .padding(.top, 20)
-                            .padding(.bottom, 16)
-                        }
-                        .frame(minHeight: geo.size.height)
-
-                        // Optional scrollable Synced Lyrics preview card below the main player
-                        if let lyr = lyrics, !lyr.lines.isEmpty, !showLyrics {
-                            Button {
-                                Haptics.light()
-                                withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
-                                    showLyrics = true
-                                }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack {
-                                        Text("Paroles synchronisées")
-                                            .font(.system(size: 14, weight: .bold))
-                                            .foregroundColor(.white)
-                                        Spacer()
-                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundColor(.white.opacity(0.7))
-                                    }
-                                    ForEach(Array(lyr.lines.prefix(5).enumerated()), id: \.offset) { _, line in
-                                        Text(line.text)
-                                            .font(.system(size: 16, weight: .semibold))
-                                            .foregroundColor(.white.opacity(0.88))
-                                            .multilineTextAlignment(.leading)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(18)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .fill(activeGlow.opacity(0.32))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 32)
-                        }
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .background {
-                ZStack {
-                    Color.black
-                    if theme.dynamicGlow {
-                        LinearGradient(
-                            stops: [
-                                .init(color: activeGlow.opacity(p.isOLED ? 0.44 : 0.60), location: 0.0),
-                                .init(color: activeGlow.opacity(p.isOLED ? 0.16 : 0.24), location: 0.44),
-                                .init(color: Color.black, location: 0.80),
-                                .init(color: Color.black, location: 1.0),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .animation(.easeOut(duration: 0.45), value: ambientColor)
-                    }
-                }
-                .ignoresSafeArea()
-            }
+            playerPage(size: geo.size, glow: glow, palette: p)
         }
         .task(id: track?.id) {
             guard let cur = track else {
