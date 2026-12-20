@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.13",
+          "buildVersion": "22",
+          "date": "2026-12-20",
+          "localizedDescription": "- Compte optionnel : connexion Apple ou Google, synchronisation légère des favoris, playlists, récents et réglages entre appareils (mode invité par défaut).\n- Avatar en haut à droite et menu latéral Liquid Glass : stats d'écoute, récents, fil d'actualités, préférences.\n- Barre d'onglets à 3 onglets centrés (Accueil, Recherche, Bibliothèque) ; Réglages s'ouvrent depuis le menu.\n- ZS Quality : profils Naturel, ZS Signature et Basses profondes, limiteur à −1 dBTP et fondu anti-clic.\n- Lecteur plein écran : bleu Zsound uniquement sur les états actifs, périphérique sur une ligne avec badge ZS Quality.",
+          "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13/Zsound.ipa",
+          "size": 3471997,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.0.12.1",
           "buildVersion": "21",
           "date": "2026-12-20",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.8/Zsound.ipa",
           "size": 2698478,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.7",
-          "buildVersion": "7",
-          "date": "2026-12-17",
-          "localizedDescription": "Edition de Noël Zsound v0.0.7 : nouvelle icône Noël, transition visuelle et audio instantanée dès le début du fondu enchaîné (façon Spotify), menu déroulant pour la vitesse de lecture en plein écran, préchargement proactif des titres et pochettes (démarrage instantané), ZS Quality Hi-Fi amélioré avec consommation Mo/h affichée, mentions simplifiées Audio & Paroles ZS, et support des mises à jour sans PC (OTA Ad-Hoc & SideStore).",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.7/Zsound.ipa",
-          "size": 2535234,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.12.1",
+      "version": "0.0.13",
       "versionDate": "2026-12-20",
-      "versionDescription": "- Tous les artistes affichés partout (featurings compris, comme Spotify) : listes, mini-lecteur, écran verrouillé et notification.\n- Recommandations : environ 70 % d'artistes que tu écoutes et 30 % de découvertes ; retirer un titre de la file compte comme un skip.\n- Réseau faible ou mobile : réserve audio plus profonde et titre suivant préchargé plus tôt (10 % au lieu de 25 %).\n- Affichage fluide jusqu'à 120 Hz sur les écrans compatibles.",
-      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.12.1/Zsound.ipa",
-      "size": 3340377
+      "versionDescription": "- Compte optionnel : connexion Apple ou Google, synchronisation légère des favoris, playlists, récents et réglages entre appareils (mode invité par défaut).\n- Avatar en haut à droite et menu latéral Liquid Glass : stats d'écoute, récents, fil d'actualités, préférences.\n- Barre d'onglets à 3 onglets centrés (Accueil, Recherche, Bibliothèque) ; Réglages s'ouvrent depuis le menu.\n- ZS Quality : profils Naturel, ZS Signature et Basses profondes, limiteur à −1 dBTP et fondu anti-clic.\n- Lecteur plein écran : bleu Zsound uniquement sur les états actifs, périphérique sur une ligne avec badge ZS Quality.",
+      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13/Zsound.ipa",
+      "size": 3471997
     }
   ],
   "news": []
