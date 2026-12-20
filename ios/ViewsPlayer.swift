@@ -19,7 +19,7 @@ struct FloatingLiquidTabBar: View {
 
     var body: some View {
         let p = theme.palette
-        let tabs = AppTab.allCases
+        let tabs = AppTab.barTabs
 
         GlassEffectContainer(spacing: 12) {
             tabBarContent(p: p, tabs: tabs)
@@ -57,6 +57,7 @@ struct FloatingLiquidTabBar: View {
                     .overlay(lensShape.strokeBorder(lensRim, lineWidth: 0.5).allowsHitTesting(false))
                     .glassEffectID("tabLens", in: tabGlassNS)
                     .offset(x: lensX - width / 2)
+                    .opacity(activeTab == .settings ? 0 : 1)
                     .animation(isDragging ? nil : .spring(response: 0.26, dampingFraction: 0.80), value: lensX)
                     .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isDragging)
 

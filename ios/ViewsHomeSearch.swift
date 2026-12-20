@@ -74,6 +74,13 @@ struct HomeView: View {
                     Spacer()
                     Button {
                         Haptics.light()
+                        nav.profileDrawerOpen = true
+                    } label: {
+                        ProfileAvatar(size: 36)
+                    }
+                    .accessibilityLabel("Profil")
+                    Button {
+                        Haptics.light()
                         nav.activeSheet = .wrapped
                     } label: {
                         Image(systemName: "chart.bar.fill")

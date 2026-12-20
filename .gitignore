@@ -5,3 +5,4 @@ parser-check
 release/
 build/
 Zsound.xcodeproj/
+ios/SupabaseConfig.plist

@@ -33,6 +33,9 @@ enum AppTab: Int, CaseIterable, Hashable {
         case .settings: return "gearshape.fill"
         }
     }
+
+    /// Tabs shown in the floating bar; Réglages opens from the profile menu.
+    static let barTabs: [AppTab] = [.home, .search, .library]
 }
 
 enum NavigationRoute: Hashable {
@@ -84,6 +87,7 @@ final class NavigationCoordinator: ObservableObject {
     @Published var settingsPath = NavigationPath()
     @Published var fullPlayerPresented = false
     @Published var activeSheet: ActiveSheet?
+    @Published var profileDrawerOpen = false
     @Published var searchFocusPulse: Int = 0
     @Published var pendingSearchQuery: String? = nil
 
