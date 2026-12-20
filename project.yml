@@ -2,13 +2,13 @@ name: Zsound
 options:
   bundleIdPrefix: app.zsound
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "26.0"
 
 targets:
   Zsound:
     type: application
     platform: iOS
-    deploymentTarget: "16.0"
+    deploymentTarget: "26.0"
     sources:
       - path: ios
         excludes:
@@ -24,7 +24,7 @@ targets:
         CFBundleName: Zsound
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        ZsoundDisplayVersion: "0.0.11.2"
+        ZsoundDisplayVersion: "0.0.12"
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
         NSAppTransportSecurity:
@@ -42,11 +42,11 @@ targets:
         DEVELOPMENT_TEAM: 3M3XV49DF3
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"
-        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
         SWIFT_VERSION: "5.0"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) TESTFLIGHT"
-        MARKETING_VERSION: "0.0.11"
-        CURRENT_PROJECT_VERSION: "19"
+        MARKETING_VERSION: "0.0.12"
+        CURRENT_PROJECT_VERSION: "20"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_USER_SCRIPT_SANDBOXING: NO

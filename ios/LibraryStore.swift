@@ -22,6 +22,7 @@ struct UserPreferencesSnapshot: Codable, Hashable {
     var offlineMode: Bool?
     var downloadQuality: String?
     var fridayRadarNotifications: Bool?
+    var zsQualityEnhancement: Bool?
 
     init() {}
 
@@ -46,6 +47,7 @@ struct UserPreferencesSnapshot: Codable, Hashable {
         offlineMode = try c.decodeIfPresent(Bool.self, forKey: .offlineMode)
         downloadQuality = try c.decodeIfPresent(String.self, forKey: .downloadQuality)
         fridayRadarNotifications = try c.decodeIfPresent(Bool.self, forKey: .fridayRadarNotifications)
+        zsQualityEnhancement = try c.decodeIfPresent(Bool.self, forKey: .zsQualityEnhancement)
     }
 }
 
@@ -187,6 +189,9 @@ final class LibraryStore: ObservableObject {
     @Published var fridayRadarNotifications: Bool {
         didSet { UserDefaults.standard.set(fridayRadarNotifications, forKey: "zs.fridayRadarNotif"); onPrefChanged() }
     }
+    @Published var zsQualityEnhancement: Bool {
+        didSet { UserDefaults.standard.set(zsQualityEnhancement, forKey: "zs.zsQualityEnhancement"); onPrefChanged() }
+    }
 
     private let fileURL: URL
     private let backupURL: URL
@@ -301,6 +306,8 @@ final class LibraryStore: ObservableObject {
         self.downloadQuality = parsedDl == .auto ? .zs : parsedDl
         self.fridayRadarNotifications = UserDefaults.standard.object(forKey: "zs.fridayRadarNotif") as? Bool
             ?? snap?.fridayRadarNotifications ?? fileSnap?.fridayRadarNotifications ?? false
+        self.zsQualityEnhancement = UserDefaults.standard.object(forKey: "zs.zsQualityEnhancement") as? Bool
+            ?? snap?.zsQualityEnhancement ?? fileSnap?.zsQualityEnhancement ?? true
 
         if let payload = loadedResult.payload {
             applyPayload(payload)
@@ -396,6 +403,7 @@ final class LibraryStore: ObservableObject {
         s.offlineMode = offlineMode
         s.downloadQuality = downloadQuality.rawValue
         s.fridayRadarNotifications = fridayRadarNotifications
+        s.zsQualityEnhancement = zsQualityEnhancement
         return s
     }
 
@@ -557,6 +565,7 @@ final class LibraryStore: ObservableObject {
         if let v = snap.offlineMode { offlineMode = v }
         if let v = snap.downloadQuality, let q = AudioQuality(rawValue: v), q != .auto { downloadQuality = q }
         if let v = snap.fridayRadarNotifications { fridayRadarNotifications = v }
+        if let v = snap.zsQualityEnhancement { zsQualityEnhancement = v }
     }
 
     @discardableResult

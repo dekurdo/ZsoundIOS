@@ -112,6 +112,8 @@ final class PlayerEngine: ObservableObject {
 
     @Published private(set) var isCellular: Bool = false
     @Published private(set) var isConstrained: Bool = false
+    @Published private(set) var isOnline: Bool = true
+    @Published private(set) var isCurrentTrackCached: Bool = false
     @Published private(set) var networkLabel: String = "Wi-Fi"
     @Published private(set) var outputDevice: AudioOutputDevice = AudioOutputDevice.detectCurrent()
 
@@ -139,7 +141,6 @@ final class PlayerEngine: ObservableObject {
     private var standbyLoadTask: Task<Void, Never>?
     private var previousLoadTask: Task<Void, Never>?
     private var fallbackTask: Task<Void, Never>?
-    private var diskCacheScheduleTask: Task<Void, Never>?
     private var mixBuildTask: Task<[Track], Never>?
     private var sleepTimer: Timer?
     private var crossfadeTimer: Timer?
@@ -149,6 +150,11 @@ final class PlayerEngine: ObservableObject {
     private var isCrossfading = false
     private var activeLoudnessDb: Double?
     private var outgoingLoudnessDb: Double?
+    private var activeResourceLoader: ZSAudioResourceLoaderDelegate?
+    private var wasPlayingBeforeInterruption = false
+    private var retryAttempt = 0
+    private var retryTask: Task<Void, Never>?
+    private var downgradedForWeakNetwork = false
     private var activeAuthoritativeDuration: Double?
     private var standbyTrack: Track?
     private var standbyIndex: Int?
@@ -208,7 +214,6 @@ final class PlayerEngine: ObservableObject {
         }
         crossfadeTimer?.invalidate()
         fallbackTask?.cancel()
-        diskCacheScheduleTask?.cancel()
         previousLoadTask?.cancel()
         monitor.cancel()
     }
@@ -220,8 +225,8 @@ final class PlayerEngine: ObservableObject {
             bassBoostDb: library.bassBoostDb,
             monoAudio: library.monoAudio
         )
-        // Zéro coloration DSP forcée : le bypass audio reste bit-transparent par défaut
-        dsp.updateHiFiEnhancer(false)
+        dsp.updateZSQualityEnhancement(library.zsQualityEnhancement)
+        dsp.updateNormalization(library.normalizeVolume)
     }
 
     func applyPlaybackSpeed() {
@@ -316,17 +321,53 @@ final class PlayerEngine: ObservableObject {
         }
 
         NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemPlaybackStalled,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let item = note.object as? AVPlayerItem
+            Task { @MainActor in
+                guard let self,
+                      item === self.activePlayer.currentItem,
+                      self.isPlaying,
+                      let cur = self.current else { return }
+                self.isBuffering = true
+                self.scheduleSilentExponentialRetry(for: cur, resumeAt: max(0, self.currentTime))
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.configureAudioSession()
+                self?.refreshAudioOutputRoute()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: nil,
             queue: .main
         ) { [weak self] note in
             let typeRaw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
             if typeRaw == AVAudioSession.InterruptionType.began.rawValue {
-                Task { @MainActor in self?.setPlaying(false) }
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.wasPlayingBeforeInterruption = self.isPlaying
+                    self.setPlaying(false)
+                }
             } else if typeRaw == AVAudioSession.InterruptionType.ended.rawValue {
                 let optRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                if AVAudioSession.InterruptionOptions(rawValue: optRaw).contains(.shouldResume) {
-                    Task { @MainActor in self?.setPlaying(true) }
+                let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optRaw).contains(.shouldResume)
+                Task { @MainActor in
+                    guard let self else { return }
+                    if shouldResume && self.wasPlayingBeforeInterruption {
+                        self.setPlaying(true)
+                    }
+                    self.wasPlayingBeforeInterruption = false
                 }
             }
         }
@@ -365,9 +406,12 @@ final class PlayerEngine: ObservableObject {
         monitor.pathUpdateHandler = { [weak self] path in
             Task { @MainActor in
                 guard let self else { return }
+                let wasOffline = !self.isOnline
+                let nowOnline = (path.status == .satisfied)
+                self.isOnline = nowOnline
                 self.isCellular = path.usesInterfaceType(.cellular) && !path.usesInterfaceType(.wifi)
                 self.isConstrained = path.isConstrained || path.isExpensive
-                if path.status != .satisfied {
+                if !nowOnline {
                     self.networkLabel = "Hors ligne"
                 } else if path.usesInterfaceType(.wifi) {
                     self.networkLabel = "Wi-Fi"
@@ -376,9 +420,60 @@ final class PlayerEngine: ObservableObject {
                 } else {
                     self.networkLabel = "Réseau"
                 }
+
+                // Auto-recovery on reconnect and automatic return to ZS Quality when network stabilizes
+                if nowOnline && (wasOffline || (self.downgradedForWeakNetwork && !self.isConstrained)) {
+                    if let cur = self.current {
+                        if wasOffline && self.isPlaying && (self.isBuffering || self.activePlayer.currentItem?.status == .failed) {
+                            self.retryAttempt = 0
+                            self.scheduleSilentExponentialRetry(for: cur, resumeAt: max(0, self.currentTime))
+                        } else if self.downgradedForWeakNetwork && !self.isCurrentTrackCached && !self.isConstrained && !self.isCellular {
+                            self.downgradedForWeakNetwork = false
+                            self.loadTask?.cancel()
+                            let resume = max(0, self.currentTime)
+                            self.loadTask = Task { [weak self] in
+                                await self?.loadAndPlay(track: cur, resumeAt: resume, isRetry: true)
+                            }
+                        }
+                    }
+                }
             }
         }
         monitor.start(queue: DispatchQueue(label: "app.zsound.net"))
+    }
+
+    private func scheduleSilentExponentialRetry(for track: Track, resumeAt: Double) {
+        // Offline: keep the attempts for later, the path monitor resumes playback on reconnect.
+        guard isOnline else {
+            isBuffering = true
+            return
+        }
+        guard retryAttempt < 4 else {
+            isLoading = false
+            isBuffering = false
+            isPlaying = false
+            showToast("Connexion instable · Réessaie dans un instant")
+            updateLockScreen()
+            return
+        }
+        let delaySeconds = pow(2.0, Double(retryAttempt)) // 1s, 2s, 4s, 8s
+        retryAttempt += 1
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.current?.id == track.id else { return }
+            if self.loadedTrackId == track.id,
+               let item = self.activePlayer.currentItem,
+               item.status == .readyToPlay, item.isPlaybackLikelyToKeepUp {
+                self.retryAttempt = 0
+                self.isBuffering = false
+                if self.isPlaying { self.activePlayer.playImmediately(atRate: Float(self.library.playbackSpeed)) }
+                return
+            }
+            self.streamCache.removeValue(forKey: track.id)
+            await ZsoundAudioExtractor.shared.evict(videoId: track.id)
+            await self.loadAndPlay(track: track, resumeAt: max(resumeAt, self.currentTime), isRetry: true)
+        }
     }
 
     // MARK: - Playback API
@@ -459,10 +554,10 @@ final class PlayerEngine: ObservableObject {
         clearPreviousDeck()
         loadTask?.cancel()
         loadTask = nil
+        retryTask?.cancel()
+        retryAttempt = 0
         fallbackTask?.cancel()
         fallbackTask = nil
-        diskCacheScheduleTask?.cancel()
-        diskCacheScheduleTask = nil
         commitListen()
         trackChangeDirection = direction
         index = i
@@ -533,6 +628,7 @@ final class PlayerEngine: ObservableObject {
                     kbps: entry?.kbps ?? 256,
                     sampleRate: entry?.sampleRate ?? 44100,
                     bitDepth: entry?.bitDepth,
+                    loudnessDb: nil,
                     networkLabel: "Hors-ligne"
                 )
                 return
@@ -551,6 +647,7 @@ final class PlayerEngine: ObservableObject {
                     kbps: entry.kbps,
                     sampleRate: entry.sampleRate,
                     bitDepth: entry.bitDepth,
+                    loudnessDb: entry.loudnessDb,
                     networkLabel: "Cache local"
                 )
                 return
@@ -584,14 +681,43 @@ final class PlayerEngine: ObservableObject {
             refreshAudioOutputRoute()
             guard !Task.isCancelled, current?.id == track.id else { return }
             let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
-            let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
+            let asset: AVURLAsset
+            activeResourceLoader?.cancelAll()
+            activeResourceLoader = nil
+            if !format.isHLS,
+               !(isCellular && library.dataSaver),
+               retryAttempt < 3, // last attempts bypass the caching loader
+               let proxyURL = ZSAudioResourceLoaderDelegate.proxyURL(for: format.url) {
+                let loader = ZSAudioResourceLoaderDelegate(
+                    trackId: track.id,
+                    format: format,
+                    quality: effective,
+                    loudnessDb: resolved.loudnessDb,
+                    onCachedComplete: { [weak self] in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.current?.id == track.id else { return }
+                            self.isCurrentTrackCached = true
+                        }
+                    }
+                )
+                let proxiedAsset = AVURLAsset(url: proxyURL)
+                proxiedAsset.resourceLoader.setDelegate(loader, queue: loader.queue)
+                activeResourceLoader = loader
+                asset = proxiedAsset
+            } else {
+                asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
+            }
             let item = AVPlayerItem(asset: asset)
-            item.preferredForwardBufferDuration = 10.0
+            item.preferredForwardBufferDuration = 12.0
             item.audioTimePitchAlgorithm = .timeDomain
+            activeLoudnessDb = resolved.loudnessDb
+            isCurrentTrackCached = false
+            downgradedForWeakNetwork = false
+            if !isRetry { retryAttempt = 0 }
             syncDSP()
             if !format.isHLS {
                 Task { [weak self] in
-                    await self?.dsp.attach(to: item, asset: asset)
+                    await self?.dsp.attach(to: item, asset: asset, loudnessDb: resolved.loudnessDb)
                 }
             }
 
@@ -613,7 +739,6 @@ final class PlayerEngine: ObservableObject {
                 isRetry: isRetry
             )
 
-            activeLoudnessDb = resolved.loudnessDb
             loadedTrackId = track.id
             rateLimitedUntil = nil
             activePlayer.replaceCurrentItem(with: item)
@@ -629,11 +754,10 @@ final class PlayerEngine: ObservableObject {
                 bitDepth: format.bitDepth
             )
             applyLoudnessNormalization(resolved.loudnessDb)
-            dsp.updateHiFiEnhancer(false)
             setPlaying(true)
             fetchLockScreenArtwork(for: track)
 
-            // Weak-network fast fallback (> 850 ms stall on high-bitrate stream)
+            // Weak-network fast fallback (> 850 ms stall on high-bitrate uncached stream)
             fallbackTask?.cancel()
             if format.kbps > 150,
                let fallbackFmt = ZsoundAudioExtractor.pickFastFallbackFormat(from: resolved, excluding: format.itag) {
@@ -646,6 +770,7 @@ final class PlayerEngine: ObservableObject {
                           self.activePlayer.timeControlStatus != .playing,
                           self.isPlaying
                     else { return }
+                    self.downgradedForWeakNetwork = true
                     self.switchToFallbackFormat(
                         track: track,
                         resolved: resolved,
@@ -656,18 +781,12 @@ final class PlayerEngine: ObservableObject {
                     )
                 }
             }
-
-            // Progressive background disk cache after 2.5 s of active playback
-            diskCacheScheduleTask?.cancel()
-            if !format.isHLS && !(isCellular && library.dataSaver) {
-                diskCacheScheduleTask = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: 2_500_000_000)
-                    guard !Task.isCancelled, let self, self.current?.id == track.id, self.isPlaying else { return }
-                    await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: track.id, format: format, quality: effective)
-                }
-            }
         } catch {
-            guard current?.id == track.id else { return }
+            guard !Task.isCancelled, current?.id == track.id else { return }
+            if !isOnline || error is URLError {
+                scheduleSilentExponentialRetry(for: track, resumeAt: resumeAt)
+                return
+            }
             isLoading = false
             isBuffering = false
             isPlaying = false
@@ -689,6 +808,7 @@ final class PlayerEngine: ObservableObject {
         kbps: Int,
         sampleRate: Int,
         bitDepth: Int?,
+        loudnessDb: Double?,
         networkLabel: String
     ) async {
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -704,7 +824,7 @@ final class PlayerEngine: ObservableObject {
         item.audioTimePitchAlgorithm = .timeDomain
         syncDSP()
         Task { [weak self] in
-            await self?.dsp.attach(to: item, asset: asset)
+            await self?.dsp.attach(to: item, asset: asset, loudnessDb: loudnessDb)
         }
 
         let initialDur = resolveDuration(trackSeconds: track.seconds, streamDuration: nil, assetDuration: nil)
@@ -723,8 +843,15 @@ final class PlayerEngine: ObservableObject {
             isRetry: true
         )
 
-        activeLoudnessDb = nil
-        applyLoudnessNormalization(nil)
+        activeLoudnessDb = loudnessDb
+        isCurrentTrackCached = true
+        downgradedForWeakNetwork = false
+        retryAttempt = 0
+        retryTask?.cancel()
+        activeResourceLoader?.cancelAll()
+        activeResourceLoader = nil
+        syncDSP()
+        applyLoudnessNormalization(loudnessDb)
         loadedTrackId = track.id
         rateLimitedUntil = nil
         activePlayer.replaceCurrentItem(with: item)
@@ -735,11 +862,10 @@ final class PlayerEngine: ObservableObject {
             kbps: kbps,
             sampleRate: sampleRate,
             itag: 0,
-            loudnessDb: nil,
+            loudnessDb: loudnessDb,
             networkLabel: networkLabel,
             bitDepth: bitDepth
         )
-        dsp.updateHiFiEnhancer(false)
         setPlaying(true)
         fetchLockScreenArtwork(for: track)
     }
@@ -752,6 +878,8 @@ final class PlayerEngine: ObservableObject {
         resumeAt: Double,
         preferredDiskFormat: AudioFormat
     ) {
+        activeResourceLoader?.cancelAll()
+        activeResourceLoader = nil
         let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
         let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
         let item = AVPlayerItem(asset: asset)
@@ -759,7 +887,7 @@ final class PlayerEngine: ObservableObject {
         item.audioTimePitchAlgorithm = .timeDomain
         syncDSP()
         Task { [weak self] in
-            await self?.dsp.attach(to: item, asset: asset)
+            await self?.dsp.attach(to: item, asset: asset, loudnessDb: resolved.loudnessDb)
         }
         let streamDur = format.durationSeconds ?? resolved.durationSeconds
         attachActiveStatusWatch(
@@ -785,8 +913,11 @@ final class PlayerEngine: ObservableObject {
         )
         activePlayer.playImmediately(atRate: Float(library.playbackSpeed))
         if !(isCellular && library.dataSaver) && !preferredDiskFormat.isHLS {
-            Task {
-                await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: track.id, format: preferredDiskFormat, quality: .zs)
+            Task { [weak self] in
+                // Let the lighter stream start before the full-quality download competes for bandwidth.
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                guard self?.current?.id == track.id else { return }
+                await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: track.id, format: preferredDiskFormat, quality: .zs, loudnessDb: resolved.loudnessDb)
             }
         }
     }
@@ -812,7 +943,7 @@ final class PlayerEngine: ObservableObject {
                     if !isHLS, let item, item.audioMix == nil {
                         self.syncDSP()
                         Task { [weak self] in
-                            await self?.dsp.attach(to: item, asset: asset)
+                            await self?.dsp.attach(to: item, asset: asset, loudnessDb: self?.activeLoudnessDb)
                         }
                     }
                     if resumeAt > 1 {
@@ -842,13 +973,8 @@ final class PlayerEngine: ObservableObject {
                 } else if status == .failed {
                     self.fallbackTask?.cancel()
                     self.fallbackTask = nil
-                    if !isRetry {
-                        self.streamCache.removeValue(forKey: track.id)
-                        Task { await ZsoundAudioExtractor.shared.evict(videoId: track.id) }
-                        self.loadTask?.cancel()
-                        self.loadTask = Task { [weak self] in
-                            await self?.loadAndPlay(track: track, resumeAt: resumeAt, isRetry: true)
-                        }
+                    if self.retryAttempt < 4 {
+                        self.scheduleSilentExponentialRetry(for: track, resumeAt: max(resumeAt, self.currentTime))
                         return
                     }
                     self.isLoading = false
@@ -1323,6 +1449,7 @@ final class PlayerEngine: ObservableObject {
                 lastSecondCounted = whole
                 listenedSeconds += 1
                 library.addListeningSeconds(1)
+                if whole % 15 == 0 { retryAttempt = 0 } // playback is healthy again
             }
         }
         let crossfade = effectiveCrossfadeSeconds
@@ -1339,7 +1466,7 @@ final class PlayerEngine: ObservableObject {
                 topUpRadioIfNeeded()
             }
         }
-        if library.preloadNext, !(isCellular && library.dataSaver), !library.offlineMode, duration > 15, seconds > duration * 0.75 {
+        if library.preloadNext, !(isCellular && library.dataSaver), !library.offlineMode, duration > 10, seconds >= duration * 0.25 {
             if rateLimitedUntil == nil || Date() >= rateLimitedUntil! {
                 prefetchNextTrack()
             }
@@ -1441,8 +1568,8 @@ final class PlayerEngine: ObservableObject {
                         track: prevTrack,
                         prevIdx: prevIdx,
                         streamDur: nil,
-                        loudnessDb: nil,
-                        meta: StreamMeta(requestedQuality: q, effectiveQuality: q, codec: entry.codec, kbps: entry.kbps, sampleRate: entry.sampleRate, itag: 0, loudnessDb: nil, networkLabel: "Cache local", bitDepth: entry.bitDepth),
+                        loudnessDb: entry.loudnessDb,
+                        meta: StreamMeta(requestedQuality: q, effectiveQuality: q, codec: entry.codec, kbps: entry.kbps, sampleRate: entry.sampleRate, itag: 0, loudnessDb: entry.loudnessDb, networkLabel: "Cache local", bitDepth: entry.bitDepth),
                         isLocal: true
                     )
                     return
@@ -1492,7 +1619,7 @@ final class PlayerEngine: ObservableObject {
         item.audioTimePitchAlgorithm = .timeDomain
         if isLocal || meta.codec != "AAC HLS" {
             Task { [weak self] in
-                await self?.dsp.attach(to: item, asset: asset)
+                await self?.dsp.attach(to: item, asset: asset, loudnessDb: loudnessDb)
             }
         }
         let dur = resolveDuration(trackSeconds: track.seconds, streamDuration: streamDur, assetDuration: nil)
@@ -1518,8 +1645,6 @@ final class PlayerEngine: ObservableObject {
         cancelCrossfade()
         fallbackTask?.cancel()
         fallbackTask = nil
-        diskCacheScheduleTask?.cancel()
-        diskCacheScheduleTask = nil
         commitListen()
         if let obs = timeObserver {
             activePlayer.removeTimeObserver(obs)
@@ -1549,10 +1674,11 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         loadedTrackId = prevTrack.id
         streamMeta = previousStreamMeta
+        isCurrentTrackCached = previousStreamMeta?.itag == 0
         if let curItem = activePlayer.currentItem, let asset = curItem.asset as? AVURLAsset {
             attachActiveStatusWatch(to: curItem, asset: asset, track: prevTrack, resumeAt: 0, streamDur: previousAuthoritativeDuration, isHLS: false, isRetry: true)
         }
-        dsp.updateHiFiEnhancer(false)
+        syncDSP()
         currentTime = 0
         duration = previousAuthoritativeDuration ?? Double(prevTrack.seconds)
         lastSecondCounted = 0
@@ -1595,7 +1721,7 @@ final class PlayerEngine: ObservableObject {
                     item.audioTimePitchAlgorithm = .timeDomain
                     self.syncDSP()
                     Task { [weak self] in
-                        await self?.dsp.attach(to: item, asset: asset)
+                        await self?.dsp.attach(to: item, asset: asset, loudnessDb: nil)
                     }
                     let nextAuthDur = self.resolveDuration(trackSeconds: nextTrack.seconds, streamDuration: nil, assetDuration: nil)
                     self.standbyAuthoritativeDuration = nextAuthDur > 0 ? nextAuthDur : nil
@@ -1645,11 +1771,11 @@ final class PlayerEngine: ObservableObject {
                     item.audioTimePitchAlgorithm = .timeDomain
                     self.syncDSP()
                     Task { [weak self] in
-                        await self?.dsp.attach(to: item, asset: asset)
+                        await self?.dsp.attach(to: item, asset: asset, loudnessDb: entry.loudnessDb)
                     }
                     let nextAuthDur = self.resolveDuration(trackSeconds: nextTrack.seconds, streamDuration: nil, assetDuration: nil)
                     self.standbyAuthoritativeDuration = nextAuthDur > 0 ? nextAuthDur : nil
-                    self.standbyLoudnessDb = nil
+                    self.standbyLoudnessDb = entry.loudnessDb
                     let q = AudioQuality(rawValue: entry.qualityRaw) ?? .zs
                     self.standbyStreamMeta = StreamMeta(
                         requestedQuality: q,
@@ -1658,7 +1784,7 @@ final class PlayerEngine: ObservableObject {
                         kbps: entry.kbps,
                         sampleRate: entry.sampleRate,
                         itag: 0,
-                        loudnessDb: nil,
+                        loudnessDb: entry.loudnessDb,
                         networkLabel: "Cache local",
                         bitDepth: entry.bitDepth
                     )
@@ -1713,11 +1839,11 @@ final class PlayerEngine: ObservableObject {
                 self.syncDSP()
                 if !format.isHLS {
                     Task { [weak self] in
-                        await self?.dsp.attach(to: item, asset: asset)
+                        await self?.dsp.attach(to: item, asset: asset, loudnessDb: resolved.loudnessDb)
                     }
                     if !self.isCellular && !self.library.dataSaver {
                         Task {
-                            await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: nextTrack.id, format: format, quality: effective)
+                            await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: nextTrack.id, format: format, quality: effective, loudnessDb: resolved.loudnessDb)
                         }
                     }
                 }
@@ -1812,10 +1938,11 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
         streamMeta = standbyStreamMeta
+        isCurrentTrackCached = standbyStreamMeta?.itag == 0 // local files carry itag 0
         if let curItem = activePlayer.currentItem, let asset = curItem.asset as? AVURLAsset {
             attachActiveStatusWatch(to: curItem, asset: asset, track: nextTrack, resumeAt: 0, streamDur: standbyAuthoritativeDuration, isHLS: false, isRetry: true)
         }
-        dsp.updateHiFiEnhancer(false)
+        syncDSP()
         currentTime = max(0, activePlayer.currentTime().seconds.isFinite ? activePlayer.currentTime().seconds : 0)
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
         lastSecondCounted = Int(currentTime)
@@ -1909,10 +2036,11 @@ final class PlayerEngine: ObservableObject {
         listenedSeconds = 0
         loadedTrackId = nextTrack.id
         streamMeta = standbyStreamMeta
+        isCurrentTrackCached = standbyStreamMeta?.itag == 0 // local files carry itag 0
         if let curItem = activePlayer.currentItem, let asset = curItem.asset as? AVURLAsset {
             attachActiveStatusWatch(to: curItem, asset: asset, track: nextTrack, resumeAt: 0, streamDur: standbyAuthoritativeDuration, isHLS: false, isRetry: true)
         }
-        dsp.updateHiFiEnhancer(false)
+        syncDSP()
         currentTime = 0
         duration = standbyAuthoritativeDuration ?? Double(nextTrack.seconds)
         lastSecondCounted = 0
@@ -1987,7 +2115,27 @@ final class PlayerEngine: ObservableObject {
             topUpRadioIfNeeded()
             return
         }
-        prefetchUpcoming(count: 1)
+        prefetchUpcoming(count: 2)
+        // Silently cache next 1-2 tracks to LRU disk cache in background
+        for offset in 1...2 {
+            let idx = index + offset
+            guard queue.indices.contains(idx) else { break }
+            let upcoming = queue[idx]
+            Task { [weak self] in
+                guard let self, self.offline.localAudioURL(for: upcoming.id) == nil else { return }
+                if await ZsoundAudioDiskCache.shared.isCached(upcoming.id) { return }
+                if let resolved = try? await self.resolveCached(for: upcoming),
+                   let (fmt, eff) = YouTube.pickFormat(
+                       from: resolved,
+                       quality: self.isCellular ? self.library.cellularQuality : self.library.wifiQuality,
+                       isCellular: self.isCellular,
+                       isConstrained: self.isConstrained
+                   ),
+                   !fmt.isHLS {
+                    await ZsoundAudioDiskCache.shared.cacheInBackground(trackId: upcoming.id, format: fmt, quality: eff, loudnessDb: resolved.loudnessDb)
+                }
+            }
+        }
     }
 
     private func applySmartShuffle(seed: Track) {

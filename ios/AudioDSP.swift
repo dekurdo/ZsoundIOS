@@ -1,48 +1,5 @@
-// Zsound iOS: Foundation-only 6-band Biquad IIR Equalizer DSP, Mono folddown, soft limiter & Equal-Power Crossfade math.
+// Zsound iOS: Foundation-only 6-band biquad EQ + ZS Quality Enhancement (clarity EQ, LUFS gain, 32-bit float true-peak limiter).
 import Foundation
-
-enum EQPreset: String, CaseIterable, Codable, Identifiable, Sendable {
-    case flat
-    case zsoundBass
-    case rap
-    case electro
-    case pop
-    case vocal
-    case acoustic
-    case night
-    case custom
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .flat: return "Plat"
-        case .zsoundBass: return "Zsound Bass"
-        case .rap: return "Rap / Hip-Hop"
-        case .electro: return "Électro"
-        case .pop: return "Pop"
-        case .vocal: return "Vocal"
-        case .acoustic: return "Acoustique"
-        case .night: return "Nuit / Doux"
-        case .custom: return "Personnalisé"
-        }
-    }
-
-    /// 6-band target gains in dB for [60 Hz, 150 Hz, 400 Hz, 1 kHz, 2.4 kHz, 15 kHz].
-    var bands: [Double] {
-        switch self {
-        case .flat: return [0, 0, 0, 0, 0, 0]
-        case .zsoundBass: return [5.5, 3.5, 0.5, 0, 1.5, 3.0]
-        case .rap: return [5.0, 4.0, 1.0, -0.5, 1.5, 2.5]
-        case .electro: return [4.5, 3.0, -1.0, 1.0, 3.0, 4.0]
-        case .pop: return [-1.0, 1.5, 3.0, 2.5, 1.0, -0.5]
-        case .vocal: return [-2.0, -1.0, 2.5, 4.0, 3.0, 1.0]
-        case .acoustic: return [2.0, 1.5, 1.0, 2.0, 2.5, 2.0]
-        case .night: return [2.5, 1.5, 0.0, -1.5, -2.5, -3.5]
-        case .custom: return [0, 0, 0, 0, 0, 0]
-        }
-    }
-}
 
 struct BiquadCoeffs: Sendable {
     let b0: Float
@@ -54,19 +11,56 @@ struct BiquadCoeffs: Sendable {
     static let identity = BiquadCoeffs(b0: 1, b1: 0, b2: 0, a1: 0, a2: 0)
 }
 
+struct TruePeakLimiterState: Sendable {
+    static let threshold: Float = 0.944 // ~ -0.5 dBFS
+    var envelope: Float = 0.0
+    var attackCoeff: Float = 0.12
+    var releaseCoeff: Float = 0.0025
+
+    mutating func configure(sampleRate: Double) {
+        let sr = max(8000.0, sampleRate)
+        attackCoeff = Float(1.0 - exp(-1.0 / (0.0012 * sr)))   // ~1.2 ms fast attack
+        releaseCoeff = Float(1.0 - exp(-1.0 / (0.085 * sr)))   // ~85 ms smooth release
+    }
+
+    mutating func reset() {
+        envelope = 0.0
+    }
+
+    @inline(__always)
+    mutating func process(_ x: Float) -> Float {
+        let ax = abs(x)
+        let coeff = ax > envelope ? attackCoeff : releaseCoeff
+        envelope += coeff * (ax - envelope)
+        if envelope > Self.threshold {
+            let gain = Self.threshold / envelope
+            let out = x * gain
+            // Safety hard ceiling against inter-sample overs
+            return max(-0.995, min(0.995, out))
+        }
+        return x
+    }
+}
+
 struct BiquadChannelState: Sendable {
     var z1: [Float] = [0, 0, 0, 0, 0, 0]
     var z2: [Float] = [0, 0, 0, 0, 0, 0]
+    var limiter = TruePeakLimiterState()
+
+    mutating func configureLimiter(sampleRate: Double) {
+        limiter.configure(sampleRate: sampleRate)
+    }
 
     mutating func reset() {
         for i in 0..<6 {
             z1[i] = 0
             z2[i] = 0
         }
+        limiter.reset()
     }
 
     @inline(__always)
-    mutating func process(_ x: Float, coeffs: [BiquadCoeffs]) -> Float {
+    mutating func process(_ x: Float, coeffs: [BiquadCoeffs], applyLimiter: Bool = true) -> Float {
         var y = x
         let count = min(6, coeffs.count)
         for i in 0..<count {
@@ -76,20 +70,16 @@ struct BiquadChannelState: Sendable {
             z2[i] = c.b2 * y - c.a2 * out
             y = out
         }
-        // Soft limiter to prevent digital clipping on heavy EQ boosts
-        let ay = abs(y)
-        if ay > 0.96 {
-            let sign: Float = y >= 0 ? 1 : -1
-            let excess = ay - 0.96
-            return sign * (0.96 + 0.04 * Float(tanh(Double(excess * 12.0))))
-        }
-        return y
+        return applyLimiter ? limiter.process(y) : y
     }
 }
 
 enum ZSEqualizerDSP {
     static let frequencies: [Double] = [60, 150, 400, 1000, 2400, 15000]
     static let labels: [String] = ["60", "150", "400", "1k", "2.4k", "15k"]
+
+    // Subtle ZS Quality clarity curve (+0.6 dB sub, +0.8 dB presence, +1.2 dB air)
+    static let zsClarityOffsetsDb: [Double] = [0.6, 0.0, -0.2, 0.0, 0.8, 1.2]
 
     static func lowShelf(freq: Double, gainDb: Double, sampleRate: Double) -> BiquadCoeffs {
         guard abs(gainDb) >= 0.05, sampleRate > 0 else { return .identity }
@@ -165,6 +155,14 @@ enum ZSEqualizerDSP {
         )
     }
 
+    static func mergedBands(bandsDb: [Double], zsEnhancement: Bool) -> [Double] {
+        (0..<6).map { i in
+            let user = i < bandsDb.count ? bandsDb[i] : 0.0
+            let clarity = zsEnhancement ? zsClarityOffsetsDb[i] : 0.0
+            return user + clarity
+        }
+    }
+
     static func computeAll(bandsDb: [Double], bassBoostDb: Double, sampleRate: Double) -> [BiquadCoeffs] {
         func band(_ i: Int) -> Double { i < bandsDb.count ? bandsDb[i] : 0.0 }
         func clampDb(_ v: Double) -> Double { min(15.0, max(-15.0, v)) }
@@ -183,6 +181,13 @@ enum ZSEqualizerDSP {
         let lowGain = (bandsDb.first ?? 0.0) + bassBoostDb
         let maxBoost = max(0.0, max(lowGain, bandsDb.max() ?? 0.0))
         return Float(max(0.45, pow(10.0, -maxBoost * 0.42 / 20.0)))
+    }
+
+    /// LUFS / ReplayGain linear multiplier clamped safely to [-12 dB, +6 dB].
+    static func lufsNormalizationGain(loudnessDb: Double?) -> Float {
+        guard let loudnessDb, loudnessDb.isFinite else { return 1.0 }
+        let clampedDb = max(-12.0, min(6.0, -loudnessDb))
+        return Float(pow(10.0, clampedDb / 20.0))
     }
 
     static func equalPowerCrossfade(progress t: Double) -> (outGain: Float, inGain: Float) {
@@ -211,9 +216,9 @@ enum ZSEqualizerDSP {
                 r = m
             }
             if eqEnabled {
-                l = stateL.process(l * preamp, coeffs: coeffs)
+                l = stateL.process(l * preamp, coeffs: coeffs, applyLimiter: true)
                 if right != nil {
-                    r = stateR.process(r * preamp, coeffs: coeffs)
+                    r = stateR.process(r * preamp, coeffs: coeffs, applyLimiter: true)
                 }
             }
             left[i] = l

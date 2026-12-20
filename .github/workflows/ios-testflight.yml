@@ -14,39 +14,30 @@ on:
 
 jobs:
   testflight:
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Xcode & verify iOS SDK
+      - name: Verify iOS 27 SDK
         run: |
-          ls -d /Applications/Xcode*.app 2>/dev/null || true
-          LATEST_XCODE="$(ls -d /Applications/Xcode_26*.app /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -z "$LATEST_XCODE" ]; then
-            LATEST_XCODE="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)"
-          fi
-          if [ -n "$LATEST_XCODE" ]; then
-            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
-          fi
-          xcode-select -p
           xcodebuild -version
           SDK_LINE="$(xcodebuild -showsdks | grep -E 'iphoneos[0-9]+' | head -n 1 || true)"
           echo "SDK actif : $SDK_LINE"
           xcodebuild -showsdks | grep iphoneos
           SDK_MAJOR="$(echo "$SDK_LINE" | sed -n 's/.*iphoneos\([0-9][0-9]*\).*/\1/p')"
-          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 26 ]; then
-            echo "::error::Le SDK actif ($SDK_LINE) est inférieur à iOS 26. Xcode 26+ est requis par App Store Connect."
+          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 27 ]; then
+            echo "::error::Le SDK actif ($SDK_LINE) est inférieur à iOS 27. Xcode 27 est requis."
             exit 1
           fi
 
       - name: Check App Store Connect secrets
         env:
-          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
         run: |
           if [ -z "$KEY_ID" ] || [ -z "$ISSUER_ID" ] || [ -z "$PRIVATE_KEY" ]; then
-            echo "::error::Secrets manquants : vérifie APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID et APP_STORE_CONNECT_PRIVATE_KEY dans Settings > Secrets > Actions."
+            echo "::error::Secrets manquants : vérifie APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_ISSUER_ID et APP_STORE_CONNECT_API_KEY dans Settings > Secrets > Actions."
             exit 1
           fi
 
@@ -77,7 +68,13 @@ jobs:
           PY
 
       - name: Check parsers & audio logic
-        run: swiftc ios/Models.swift ios/AudioDSP.swift ios/ZSAlgorithm.swift ios/AudioExtractor.swift ios/AudioDiskCache.swift ios/YouTube.swift ios/Lyrics.swift ios/PlaylistTransfer.swift ios/check/main.swift -o parser-check && ./parser-check
+        run: swiftc ios/Models.swift ios/AudioDSP.swift ios/ZSAlgorithm.swift ios/AudioExtractor.swift ios/AudioDiskCache.swift ios/YouTube.swift ios/Lyrics.swift ios/PlaylistTransfer.swift ios/check/main.swift -o parser-check
+
+      - name: Run checks (including the streaming cache loader against a local Range server)
+        run: |
+          python3 ios/check/range_server.py &
+          until curl -s -o /dev/null http://127.0.0.1:8765/ping; do sleep 0.2; done
+          ZS_LOADER_TEST_URL=http://127.0.0.1:8765/audio.m4a ./parser-check
 
       - name: Install XcodeGen
         run: command -v xcodegen >/dev/null || brew install xcodegen
@@ -135,8 +132,8 @@ jobs:
 
       - name: Prepare App Store Connect API Key
         env:
-          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
         run: |
           python3 - <<'PY'
           import base64, os, re, subprocess
@@ -207,7 +204,7 @@ jobs:
 
       - name: Sign & upload to TestFlight
         env:
-          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           xcodebuild -exportArchive \

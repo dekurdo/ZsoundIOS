@@ -838,6 +838,25 @@ struct ReleaseRadarItem: Identifiable, Codable, Hashable, Sendable {
     let releaseType: String
     let badge: ReleaseBadge
     let sortScore: Int
+    let isStandaloneTrack: Bool
+
+    var announcementLine: String {
+        if isStandaloneTrack {
+            return "\(artistName) a sorti un son"
+        }
+        switch releaseType.lowercased() {
+        case "son", "titre", "track":
+            return "\(artistName) a sorti un son"
+        case "single":
+            return "\(artistName) a sorti un single"
+        case "ep":
+            return "\(artistName) a sorti un EP"
+        case "album":
+            return "\(artistName) a sorti un album"
+        default:
+            return "\(artistName) a sorti un single"
+        }
+    }
 
     init(
         id: String,
@@ -848,7 +867,8 @@ struct ReleaseRadarItem: Identifiable, Codable, Hashable, Sendable {
         releaseDate: Date? = nil,
         releaseType: String? = nil,
         badge: ReleaseBadge,
-        sortScore: Int
+        sortScore: Int,
+        isStandaloneTrack: Bool = false
     ) {
         self.id = id
         self.collection = collection
@@ -856,9 +876,10 @@ struct ReleaseRadarItem: Identifiable, Codable, Hashable, Sendable {
         self.artistId = artistId
         self.releaseYear = releaseYear
         self.releaseDate = releaseDate
-        self.releaseType = releaseType ?? DiscographyHelper.releaseTypeLabel(for: collection)
+        self.releaseType = isStandaloneTrack ? "Son" : (releaseType ?? DiscographyHelper.releaseTypeLabel(for: collection))
         self.badge = badge
         self.sortScore = sortScore
+        self.isStandaloneTrack = isStandaloneTrack
     }
 
     init(from decoder: Decoder) throws {
@@ -870,7 +891,8 @@ struct ReleaseRadarItem: Identifiable, Codable, Hashable, Sendable {
         releaseYear = try c.decodeIfPresent(Int.self, forKey: .releaseYear)
         releaseDate = try c.decodeIfPresent(Date.self, forKey: .releaseDate)
         let rawType = try c.decodeIfPresent(String.self, forKey: .releaseType)
-        releaseType = rawType?.isEmpty == false ? rawType! : DiscographyHelper.releaseTypeLabel(for: collection)
+        isStandaloneTrack = try c.decodeIfPresent(Bool.self, forKey: .isStandaloneTrack) ?? false
+        releaseType = isStandaloneTrack ? "Son" : (rawType?.isEmpty == false ? rawType! : DiscographyHelper.releaseTypeLabel(for: collection))
         badge = try c.decodeIfPresent(ReleaseBadge.self, forKey: .badge) ?? .none
         sortScore = try c.decodeIfPresent(Int.self, forKey: .sortScore) ?? 0
     }
@@ -934,16 +956,31 @@ enum DiscographyHelper {
         return nil
     }
 
-    static func releaseTypeLabel(for item: CollectionItem, trackCount: Int? = nil) -> String {
-        let low = "\(item.subtitle) \(item.title)".lowercased()
-        if low.contains("single") { return "Single" }
-        if low.contains("ep") { return "EP" }
+    private static let singleWordRegex = try? NSRegularExpression(pattern: #"\bsingles?\b"#, options: [.caseInsensitive])
+    private static let epWordRegex = try? NSRegularExpression(pattern: #"\bep\b"#, options: [.caseInsensitive])
+    private static let albumWordRegex = try? NSRegularExpression(pattern: #"\balbums?\b"#, options: [.caseInsensitive])
+
+    private static func matchesWord(_ regex: NSRegularExpression?, in text: String) -> Bool {
+        guard let regex else { return false }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, range: range) != nil
+    }
+
+    static func releaseTypeLabel(for item: CollectionItem, trackCount: Int? = nil, fromSinglesShelf: Bool = false) -> String {
         if item.kind == .playlist { return "Playlist" }
-        if low.contains("album") { return "Album" }
+        let sub = item.subtitle
+        if matchesWord(singleWordRegex, in: sub) { return "Single" }
+        if matchesWord(epWordRegex, in: sub) { return "EP" }
+        if matchesWord(albumWordRegex, in: sub) { return "Album" }
         if let trackCount, trackCount > 0 {
             if trackCount <= 2 { return "Single" }
             if trackCount <= 6 { return "EP" }
+            return "Album"
         }
+        if matchesWord(singleWordRegex, in: item.title) { return "Single" }
+        if matchesWord(epWordRegex, in: item.title) { return "EP" }
+        if matchesWord(albumWordRegex, in: item.title) { return "Album" }
+        if fromSinglesShelf { return "Single" }
         return item.kind == .album ? "Album" : item.kind.labelFR
     }
 

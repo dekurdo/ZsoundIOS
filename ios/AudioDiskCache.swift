@@ -1,5 +1,9 @@
-// Zsound iOS: Foundation-only LRU disk audio cache for zero-latency replays and seamless offline-first playback.
+// Zsound iOS: Foundation-only LRU disk audio cache + AVAssetResourceLoaderDelegate Range caching for zero-latency replays and offline-first playback.
 import Foundation
+#if canImport(AVFoundation)
+import AVFoundation
+import UniformTypeIdentifiers
+#endif
 
 struct CachedAudioEntry: Codable, Hashable, Sendable {
     let id: String
@@ -11,13 +15,38 @@ struct CachedAudioEntry: Codable, Hashable, Sendable {
     let sampleRate: Int
     let bitDepth: Int?
     let qualityRaw: String
+    var loudnessDb: Double?
+
+    init(
+        id: String,
+        fileName: String,
+        sizeBytes: Int64,
+        lastAccessedAt: TimeInterval,
+        codec: String,
+        kbps: Int,
+        sampleRate: Int,
+        bitDepth: Int?,
+        qualityRaw: String,
+        loudnessDb: Double? = nil
+    ) {
+        self.id = id
+        self.fileName = fileName
+        self.sizeBytes = sizeBytes
+        self.lastAccessedAt = lastAccessedAt
+        self.codec = codec
+        self.kbps = kbps
+        self.sampleRate = sampleRate
+        self.bitDepth = bitDepth
+        self.qualityRaw = qualityRaw
+        self.loudnessDb = loudnessDb
+    }
 }
 
 actor ZsoundAudioDiskCache {
     static let shared = ZsoundAudioDiskCache()
     static let maxCapKey = "zs.audioCacheMaxMB"
-    static let allowedCapsMB: [Int] = [250, 500, 1024]
-    static let defaultCapMB: Int = 500
+    static let allowedCapsMB: [Int] = [1024, 2048, 5120]
+    static let defaultCapMB: Int = 2048
 
     private let baseDir: URL
     private let indexURL: URL
@@ -50,7 +79,47 @@ actor ZsoundAudioDiskCache {
     static func currentMaxSizeMB() -> Int {
         let raw = UserDefaults.standard.integer(forKey: maxCapKey)
         if allowedCapsMB.contains(raw) { return raw }
+        if raw == 250 || raw == 500 { return 1024 }
         return defaultCapMB
+    }
+
+    func cacheDirectoryURL() -> URL {
+        ensureLoaded()
+        return baseDir
+    }
+
+    func storeCompletedFile(tempFileURL: URL, trackId: String, format: AudioFormat, quality: AudioQuality, loudnessDb: Double?) {
+        guard !trackId.isEmpty else { return }
+        ensureLoaded()
+        let safeName = Self.sanitizedFileName(trackId: trackId, codec: format.codec)
+        let destURL = baseDir.appendingPathComponent(safeName)
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: baseDir, withIntermediateDirectories: true)
+            let attrs = try fm.attributesOfItem(atPath: tempFileURL.path)
+            let size = (attrs[.size] as? Int64) ?? 0
+            guard size > 4096 else {
+                try? fm.removeItem(at: tempFileURL)
+                return
+            }
+            try? fm.removeItem(at: destURL)
+            try fm.moveItem(at: tempFileURL, to: destURL)
+            let entry = CachedAudioEntry(
+                id: trackId,
+                fileName: safeName,
+                sizeBytes: size,
+                lastAccessedAt: Date().timeIntervalSince1970,
+                codec: format.codec,
+                kbps: format.kbps,
+                sampleRate: format.sampleRate,
+                bitDepth: format.bitDepth,
+                qualityRaw: quality.rawValue,
+                loudnessDb: loudnessDb
+            )
+            recordEntry(entry)
+        } catch {
+            try? fm.removeItem(at: tempFileURL)
+        }
     }
 
     func maxSizeMB() -> Int {
@@ -97,7 +166,7 @@ actor ZsoundAudioDiskCache {
         return FileManager.default.fileExists(atPath: fileURL.path)
     }
 
-    func cacheInBackground(trackId: String, format: AudioFormat, quality: AudioQuality) {
+    func cacheInBackground(trackId: String, format: AudioFormat, quality: AudioQuality, loudnessDb: Double?) {
         guard !trackId.isEmpty, !format.isHLS else { return }
         ensureLoaded()
         if let existing = entries[trackId] {
@@ -160,7 +229,8 @@ actor ZsoundAudioDiskCache {
                     kbps: kbps,
                     sampleRate: sampleRate,
                     bitDepth: bitDepth,
-                    qualityRaw: qRaw
+                    qualityRaw: qRaw,
+                    loudnessDb: loudnessDb
                 )
                 await self?.recordEntry(entry)
             } catch {
@@ -261,7 +331,7 @@ actor ZsoundAudioDiskCache {
         }
     }
 
-    private static func sanitizedFileName(trackId: String, codec: String) -> String {
+    fileprivate static func sanitizedFileName(trackId: String, codec: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         let safe = String(trackId.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" }.prefix(80))
         let low = codec.lowercased()
@@ -269,3 +339,268 @@ actor ZsoundAudioDiskCache {
         return "\(safe).\(ext)"
     }
 }
+
+#if canImport(AVFoundation)
+/// Streams a remote audio file to AVPlayer while writing the same bytes to a sparse staging file (single pass).
+/// Every byte range already received is served from disk, seeks open a new HTTP Range, and the finished file joins the LRU cache.
+final class ZSAudioResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelegate, URLSessionDataDelegate, @unchecked Sendable {
+    static let customScheme = "zs-cache"
+    private static let chunkSize = 256 * 1024
+    private static let catchUpWindow = 512 * 1024
+    private static let maxNetworkRetries = 5
+
+    /// Serial queue owning all mutable state: AVFoundation callbacks and URLSession callbacks both run on it.
+    let queue = DispatchQueue(label: "app.zsound.resourceloader", qos: .userInitiated)
+
+    private let trackId: String
+    private let format: AudioFormat
+    private let quality: AudioQuality
+    private let loudnessDb: Double?
+    private let onCachedComplete: (@Sendable () -> Void)?
+    private let stagingURL = FileManager.default.temporaryDirectory.appendingPathComponent("zs_rl_\(UUID().uuidString).tmp")
+    private var file: FileHandle?
+    private var pending: [AVAssetResourceLoadingRequest] = []
+    private var downloads: [Int: (task: URLSessionDataTask, position: Int)] = [:]
+    private var have = IndexSet()
+    private var total = 0
+    private var contentType = UTType.mpeg4Audio.identifier
+    private var networkFailures = 0
+    private var closed = false
+    private var committed = false
+    private var session: URLSession?
+
+    init(
+        trackId: String,
+        format: AudioFormat,
+        quality: AudioQuality,
+        loudnessDb: Double? = nil,
+        onCachedComplete: (@Sendable () -> Void)? = nil
+    ) {
+        self.trackId = trackId
+        self.format = format
+        self.quality = quality
+        self.loudnessDb = loudnessDb
+        self.onCachedComplete = onCachedComplete
+        super.init()
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 12
+        cfg.httpMaximumConnectionsPerHost = 2
+        cfg.urlCache = nil
+        let ops = OperationQueue()
+        ops.maxConcurrentOperationCount = 1
+        ops.underlyingQueue = queue
+        session = URLSession(configuration: cfg, delegate: self, delegateQueue: ops)
+    }
+
+    static func proxyURL(for remote: URL) -> URL? {
+        guard var comps = URLComponents(url: remote, resolvingAgainstBaseURL: false) else { return nil }
+        comps.scheme = customScheme
+        return comps.url
+    }
+
+    /// First byte missing from `have` at or after `offset`, or nil when everything up to `total` is present.
+    static func firstMissingByte(in have: IndexSet, from offset: Int, total: Int) -> Int? {
+        guard offset < total else { return nil }
+        guard let run = have.rangeView(of: offset..<total).first, run.lowerBound == offset else { return offset }
+        return run.upperBound < total ? run.upperBound : nil
+    }
+
+    func cancelAll() {
+        queue.async { [self] in
+            closed = true
+            downloads.removeAll()
+            pending.removeAll()
+            session?.invalidateAndCancel()
+            session = nil
+            try? file?.close()
+            file = nil
+            if !committed { try? FileManager.default.removeItem(at: stagingURL) }
+        }
+    }
+
+    // MARK: AVAssetResourceLoaderDelegate
+
+    func resourceLoader(
+        _ resourceLoader: AVAssetResourceLoader,
+        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest
+    ) -> Bool {
+        guard !closed else { return false }
+        pending.append(loadingRequest)
+        pump()
+        return true
+    }
+
+    func resourceLoader(
+        _ resourceLoader: AVAssetResourceLoader,
+        didCancel loadingRequest: AVAssetResourceLoadingRequest
+    ) {
+        // Downloads keep running so the whole track reaches the cache even when AVPlayer pauses its own buffering.
+        pending.removeAll { $0 === loadingRequest }
+    }
+
+    /// Serves every pending request from bytes on disk, then makes sure a download is running for what is missing.
+    private func pump() {
+        guard !closed else { return }
+        if total > 0 {
+            let batch = pending
+            pending = []
+            pending = batch.filter { !serve($0) } + pending
+        }
+        for request in pending {
+            let offset = Int(request.dataRequest?.currentOffset ?? 0)
+            let covered = downloads.values.contains { $0.position <= offset && offset - $0.position <= Self.catchUpWindow }
+            if !covered { startDownload(at: offset) }
+        }
+    }
+
+    /// Returns true when the request is finished.
+    private func serve(_ request: AVAssetResourceLoadingRequest) -> Bool {
+        if request.isCancelled || request.isFinished { return true }
+        if let info = request.contentInformationRequest {
+            info.contentType = contentType
+            info.contentLength = Int64(total)
+            info.isByteRangeAccessSupported = true
+        }
+        guard let data = request.dataRequest else {
+            request.finishLoading()
+            return true
+        }
+        let end = data.requestsAllDataToEndOfResource
+            ? total
+            : min(total, Int(data.requestedOffset) + data.requestedLength)
+        var offset = Int(data.currentOffset)
+        let available = Self.firstMissingByte(in: have, from: offset, total: end) ?? end
+        while offset < available {
+            do {
+                try file?.seek(toOffset: UInt64(offset))
+                guard let chunk = try file?.read(upToCount: min(Self.chunkSize, available - offset)), !chunk.isEmpty else {
+                    throw URLError(.cannotOpenFile)
+                }
+                data.respond(with: chunk)
+                offset += chunk.count
+            } catch {
+                request.finishLoading(with: error)
+                return true
+            }
+        }
+        guard offset >= end else { return false }
+        request.finishLoading()
+        return true
+    }
+
+    private func startDownload(at offset: Int) {
+        guard !closed, let session else { return }
+        var req = URLRequest(url: format.url)
+        req.setValue(format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
+        req.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+        let task = session.dataTask(with: req)
+        downloads[task.taskIdentifier] = (task, offset)
+        task.resume()
+    }
+
+    private func fail(_ error: Error) {
+        let failed = pending
+        pending.removeAll()
+        failed.forEach { $0.finishLoading(with: error) }
+    }
+
+    // MARK: URLSessionDataDelegate
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        let id = dataTask.taskIdentifier
+        guard !closed, let http = response as? HTTPURLResponse, let start = downloads[id]?.position else {
+            completionHandler(.cancel)
+            return
+        }
+        var length = 0
+        if http.statusCode == 206,
+           let range = http.value(forHTTPHeaderField: "Content-Range"),
+           let slash = range.lastIndex(of: "/") {
+            length = Int(range[range.index(after: slash)...].trimmingCharacters(in: .whitespaces)) ?? 0
+        } else if http.statusCode == 200 {
+            // The server ignored Range and sends the file from its first byte.
+            downloads[id]?.position = 0
+            length = Int(http.expectedContentLength)
+        }
+        guard length > start else {
+            downloads[id] = nil
+            completionHandler(.cancel)
+            fail(URLError(.badServerResponse))
+            return
+        }
+        if total == 0 {
+            total = length
+            if let mime = http.mimeType, let type = UTType(mimeType: mime) { contentType = type.identifier }
+            FileManager.default.createFile(atPath: stagingURL.path, contents: nil)
+            file = try? FileHandle(forUpdating: stagingURL)
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let id = dataTask.taskIdentifier
+        guard !closed, let position = downloads[id]?.position else { return }
+        do {
+            guard let file else { throw URLError(.cannotWriteToFile) }
+            try file.seek(toOffset: UInt64(position))
+            try file.write(contentsOf: data)
+        } catch {
+            downloads[id] = nil
+            dataTask.cancel()
+            fail(error)
+            return
+        }
+        let next = position + data.count
+        have.insert(integersIn: position..<next)
+        downloads[id]?.position = next
+        networkFailures = 0
+        pump()
+        commitIfComplete()
+        // Another download already fetched what follows: stop here, the completion handler fills the next gap.
+        if next < total, have.contains(next) { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard !closed, downloads.removeValue(forKey: task.taskIdentifier) != nil else { return }
+        if let error, (error as? URLError)?.code != .cancelled {
+            networkFailures += 1
+            guard networkFailures <= Self.maxNetworkRetries else {
+                fail(error)
+                return
+            }
+            // Silent resume from the last received byte: 1, 2, 4, 8, 8 s.
+            queue.asyncAfter(deadline: .now() + min(8, pow(2, Double(networkFailures - 1)))) { [weak self] in
+                self?.resumeDownloads()
+            }
+            return
+        }
+        resumeDownloads()
+    }
+
+    private func resumeDownloads() {
+        pump()
+        guard !closed, total > 0, downloads.isEmpty,
+              let gap = Self.firstMissingByte(in: have, from: 0, total: total) else { return }
+        startDownload(at: gap)
+    }
+
+    private func commitIfComplete() {
+        guard !committed, total > 0, Self.firstMissingByte(in: have, from: 0, total: total) == nil else { return }
+        committed = true
+        session?.finishTasksAndInvalidate()
+        session = nil
+        let (url, tid, fmt, q, db, done) = (stagingURL, trackId, format, quality, loudnessDb, onCachedComplete)
+        // The open file handle stays valid after the move, so AVPlayer can keep reading from it.
+        Task {
+            await ZsoundAudioDiskCache.shared.storeCompletedFile(tempFileURL: url, trackId: tid, format: fmt, quality: q, loudnessDb: db)
+            done?()
+        }
+    }
+}
+#endif
