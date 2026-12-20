@@ -1,6 +1,49 @@
 // Zsound iOS: Foundation-only 6-band biquad EQ + ZS Quality Enhancement (clarity EQ, LUFS gain, 32-bit float true-peak limiter).
 import Foundation
 
+enum EQPreset: String, CaseIterable, Codable, Identifiable, Sendable {
+    case flat
+    case zsoundBass
+    case rap
+    case electro
+    case pop
+    case vocal
+    case acoustic
+    case night
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .flat: return "Plat"
+        case .zsoundBass: return "Zsound Bass"
+        case .rap: return "Rap / Hip-Hop"
+        case .electro: return "Électro"
+        case .pop: return "Pop"
+        case .vocal: return "Vocal"
+        case .acoustic: return "Acoustique"
+        case .night: return "Nuit / Doux"
+        case .custom: return "Personnalisé"
+        }
+    }
+
+    /// 6-band target gains in dB for [60 Hz, 150 Hz, 400 Hz, 1 kHz, 2.4 kHz, 15 kHz].
+    var bands: [Double] {
+        switch self {
+        case .flat: return [0, 0, 0, 0, 0, 0]
+        case .zsoundBass: return [5.5, 3.5, 0.5, 0, 1.5, 3.0]
+        case .rap: return [5.0, 4.0, 1.0, -0.5, 1.5, 2.5]
+        case .electro: return [4.5, 3.0, -1.0, 1.0, 3.0, 4.0]
+        case .pop: return [-1.0, 1.5, 3.0, 2.5, 1.0, -0.5]
+        case .vocal: return [-2.0, -1.0, 2.5, 4.0, 3.0, 1.0]
+        case .acoustic: return [2.0, 1.5, 1.0, 2.0, 2.5, 2.0]
+        case .night: return [2.5, 1.5, 0.0, -1.5, -2.5, -3.5]
+        case .custom: return [0, 0, 0, 0, 0, 0]
+        }
+    }
+}
+
 struct BiquadCoeffs: Sendable {
     let b0: Float
     let b1: Float

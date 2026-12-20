@@ -270,6 +270,57 @@ struct FullPlayerView: View {
 
     private var track: Track? { player.current }
 
+    private func actionIcon(_ name: String, active: Bool, palette p: ZSPalette) -> some View {
+        let tint: Color = active ? (p.isOLED ? Color.white : p.accentLight) : Color.white.opacity(0.62)
+        return Image(systemName: name)
+            .font(.system(size: 18, weight: .medium))
+            .foregroundColor(tint)
+            .frame(width: 36, height: 36)
+    }
+
+    @ViewBuilder
+    private func playerActions(track: Track, palette p: ZSPalette) -> some View {
+        let sleepActive = player.sleepTimerEnd != nil || player.sleepAtEndOfTrack
+
+        Button {
+            Haptics.light()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
+                showLyrics.toggle()
+            }
+            if showLyrics { Task { await loadLyrics(for: track) } }
+        } label: {
+            actionIcon(showLyrics ? "quote.bubble.fill" : "quote.bubble", active: showLyrics, palette: p)
+        }
+        .accessibilityLabel("Paroles")
+
+        Button {
+            Haptics.light()
+            nav.activeSheet = .sleepTimer
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                actionIcon(sleepActive ? "moon.zzz.fill" : "moon.zzz", active: sleepActive, palette: p)
+                if let rem = player.sleepRemainingText {
+                    Text(rem)
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(p.accent)
+                        .clipShape(Capsule())
+                }
+            }
+        }
+        .accessibilityLabel("Minuteur")
+
+        Button {
+            Haptics.light()
+            nav.activeSheet = .queue
+        } label: {
+            actionIcon("list.bullet", active: false, palette: p)
+        }
+        .accessibilityLabel("File d'attente")
+    }
+
     var body: some View {
         let p = theme.palette
         let activeGlow = ambientColor ?? Color(hex: "1C1C24")
@@ -430,49 +481,7 @@ struct FullPlayerView: View {
 
                                 Spacer(minLength: 4)
 
-                                Button {
-                                    Haptics.light()
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
-                                        showLyrics.toggle()
-                                    }
-                                    if showLyrics { Task { await loadLyrics(for: track) } }
-                                } label: {
-                                    Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
-                                        .font(.system(size: 18, weight: .medium))
-                                        .foregroundColor(showLyrics ? (p.isOLED ? .white : p.accentLight) : .white.opacity(0.62))
-                                        .frame(width: 36, height: 36)
-                                }
-
-                                Button {
-                                    Haptics.light()
-                                    nav.activeSheet = .sleepTimer
-                                } label: {
-                                    ZStack(alignment: .topTrailing) {
-                                        Image(systemName: (player.sleepTimerEnd != nil || player.sleepAtEndOfTrack) ? "moon.zzz.fill" : "moon.zzz")
-                                            .font(.system(size: 17, weight: .medium))
-                                            .foregroundColor((player.sleepTimerEnd != nil || player.sleepAtEndOfTrack) ? (p.isOLED ? .white : p.accentLight) : .white.opacity(0.62))
-                                            .frame(width: 36, height: 36)
-                                        if let rem = player.sleepRemainingText {
-                                            Text(rem)
-                                                .font(.system(size: 8.5, weight: .bold))
-                                                .foregroundColor(.white)
-                                                .padding(.horizontal, 4)
-                                                .padding(.vertical, 1)
-                                                .background(p.accent)
-                                                .clipShape(Capsule())
-                                        }
-                                    }
-                                }
-
-                                Button {
-                                    Haptics.light()
-                                    nav.activeSheet = .queue
-                                } label: {
-                                    Image(systemName: "list.bullet")
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.62))
-                                        .frame(width: 36, height: 36)
-                                }
+                                playerActions(track: track, palette: p)
                             }
                             .padding(.horizontal, 22)
                             .padding(.top, 20)
