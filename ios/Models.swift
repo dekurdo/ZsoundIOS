@@ -297,6 +297,12 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         return ArtistParser.merge([primary, titleFeats])
     }
 
+    /// Every credited artist, featurings included, as Spotify shows them.
+    var artistLine: String {
+        let names = resolvedArtists.map(\.name)
+        return names.isEmpty ? artist : names.joined(separator: ", ")
+    }
+
     static func == (lhs: Track, rhs: Track) -> Bool {
         lhs.id == rhs.id
             && lhs.title == rhs.title

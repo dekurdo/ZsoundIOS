@@ -24,14 +24,16 @@
 	<string>Zsound</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleShortVersionString</key>
-	<string>0.0.12</string>
+	<string>0.0.12.1</string>
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>iPhoneOS</string>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>20</string>
+	<string>21</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -60,6 +62,6 @@
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 	<key>ZsoundDisplayVersion</key>
-	<string>0.0.12</string>
+	<string>0.0.12.1</string>
 </dict>
 </plist>

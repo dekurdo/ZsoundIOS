@@ -642,8 +642,17 @@ enum ZSAlgorithm {
 
         while out.count < limit && !pool.isEmpty {
             let recentArtists = out.suffix(cfg.gap).map(primaryArtist)
+            // About 70 % familiar artists and 30 % discoveries (slots 3, 6 and 9 of every 10).
+            let slot = out.count % 10
+            let wantNew = mode == .discover || slot == 3 || slot == 6 || slot == 9
             var pickIndex = pool.firstIndex { entry in
-                !recentArtists.contains(primaryArtist(entry.track)) && underCap(entry.track)
+                let a = primaryArtist(entry.track)
+                return profile.knownArtists.contains(a) != wantNew && !recentArtists.contains(a) && underCap(entry.track)
+            }
+            if pickIndex == nil {
+                pickIndex = pool.firstIndex { entry in
+                    !recentArtists.contains(primaryArtist(entry.track)) && underCap(entry.track)
+                }
             }
             if pickIndex == nil {
                 pickIndex = pool.firstIndex { underCap($0.track) }
