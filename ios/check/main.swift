@@ -819,7 +819,8 @@ for _ in 0..<200 {
     let s = limiterTest.process(1.8)
     limitedPeak = max(limitedPeak, abs(s))
 }
-precondition(limitedPeak <= 0.996, "True-peak limiter must tame overs: \(limitedPeak)")
+precondition(limitedPeak <= TruePeakLimiterState.ceiling + 0.0001, "Limiter must tame overs: \(limitedPeak)")
+precondition(abs(limiterTest.process(0.0)) == 0, "Limiter must stay silent on silence")
 let normBoost = ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: -4.0)
 let normCut = ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: 4.0)
 precondition(normBoost > 1.5 && normCut < 0.7, "LUFS normalization gain direction mismatch")

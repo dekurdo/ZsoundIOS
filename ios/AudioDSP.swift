@@ -11,16 +11,15 @@ struct BiquadCoeffs: Sendable {
     static let identity = BiquadCoeffs(b0: 1, b1: 0, b2: 0, a1: 0, a2: 0)
 }
 
+/// Instant-attack, smooth-release limiter: no output sample exceeds the ceiling.
+/// The ceiling sits at -1 dBFS to leave headroom for inter-sample (true) peaks.
 struct TruePeakLimiterState: Sendable {
-    static let threshold: Float = 0.944 // ~ -0.5 dBFS
+    static let ceiling: Float = 0.891
     var envelope: Float = 0.0
-    var attackCoeff: Float = 0.12
     var releaseCoeff: Float = 0.0025
 
     mutating func configure(sampleRate: Double) {
-        let sr = max(8000.0, sampleRate)
-        attackCoeff = Float(1.0 - exp(-1.0 / (0.0012 * sr)))   // ~1.2 ms fast attack
-        releaseCoeff = Float(1.0 - exp(-1.0 / (0.085 * sr)))   // ~85 ms smooth release
+        releaseCoeff = Float(1.0 - exp(-1.0 / (0.085 * max(8000.0, sampleRate)))) // ~85 ms
     }
 
     mutating func reset() {
@@ -30,15 +29,8 @@ struct TruePeakLimiterState: Sendable {
     @inline(__always)
     mutating func process(_ x: Float) -> Float {
         let ax = abs(x)
-        let coeff = ax > envelope ? attackCoeff : releaseCoeff
-        envelope += coeff * (ax - envelope)
-        if envelope > Self.threshold {
-            let gain = Self.threshold / envelope
-            let out = x * gain
-            // Safety hard ceiling against inter-sample overs
-            return max(-0.995, min(0.995, out))
-        }
-        return x
+        envelope = max(ax, envelope + releaseCoeff * (ax - envelope))
+        return envelope > Self.ceiling ? x * (Self.ceiling / envelope) : x
     }
 }
 
