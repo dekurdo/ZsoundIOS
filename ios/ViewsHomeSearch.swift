@@ -359,7 +359,7 @@ struct HomeView: View {
                 }
                 } // end !library.offlineMode
             }
-            .padding(.bottom, player.current != nil ? 142 : 84)
+            .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
         }
         .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -688,7 +688,6 @@ struct SearchView: View {
     var body: some View {
         let p = theme.palette
         let showHeader = !isFocused && results == nil && query.isEmpty
-        let barShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
 
         VStack(spacing: 0) {
             if showHeader {
@@ -705,51 +704,43 @@ struct SearchView: View {
             }
 
             // Liquid Glass Search Field
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        searchFieldContent(p: p)
-                            .padding(.horizontal, 16)
-                            .frame(height: 48)
-                            .glassEffect(
-                                isFocused
-                                    ? .regular.tint(p.accent.opacity(0.16)).interactive()
-                                    : .regular.interactive(),
-                                in: Capsule(style: .continuous)
-                            )
-                            .glassEffectID("zsSearchBar", in: searchAnimNS)
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    searchFieldContent(p: p)
+                        .padding(.horizontal, 16)
+                        .frame(height: 48)
+                        .glassEffect(
+                            isFocused
+                                ? .regular.tint(p.accent.opacity(0.16)).interactive()
+                                : .regular.interactive(),
+                            in: Capsule(style: .continuous)
+                        )
+                        .glassEffectID("zsSearchBar", in: searchAnimNS)
 
-                        if isFocused || !query.isEmpty || results != nil {
-                            Button("Annuler") {
-                                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                                    query = ""
-                                    suggestions = []
-                                    results = nil
-                                    searchError = nil
-                                    isFocused = false
-                                }
+                    if isFocused || !query.isEmpty || results != nil {
+                        Button("Annuler") {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
+                                query = ""
+                                suggestions = []
+                                results = nil
+                                searchError = nil
+                                isFocused = false
                             }
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(p.textPrimary)
-                            .padding(.horizontal, 16)
-                            .frame(height: 48)
-                            .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
-                            .glassEffectID("zsSearchCancel", in: searchAnimNS)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
                         }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(p.textPrimary)
+                        .padding(.horizontal, 16)
+                        .frame(height: 48)
+                        .glassEffect(.regular.interactive(), in: Capsule(style: .continuous))
+                        .glassEffectID("zsSearchCancel", in: searchAnimNS)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isFocused)
-                .animation(.spring(response: 0.30, dampingFraction: 0.85), value: query.isEmpty)
-            } else {
-                legacySearchBar(p: p, barShape: barShape)
             }
-            #else
-            legacySearchBar(p: p, barShape: barShape)
-            #endif
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isFocused)
+            .animation(.spring(response: 0.30, dampingFraction: 0.85), value: query.isEmpty)
 
             ScrollView {
                 Group {
@@ -882,64 +873,6 @@ struct SearchView: View {
         }
     }
 
-    @ViewBuilder
-    private func legacySearchBar(p: ZSPalette, barShape: RoundedRectangle) -> some View {
-        HStack(spacing: 10) {
-            searchFieldContent(p: p)
-                .padding(.horizontal, 14)
-                .frame(height: 48)
-                .background(
-                    barShape
-                        .fill(.ultraThinMaterial)
-                        .overlay(barShape.fill(p.accent.opacity(isFocused ? 0.14 : 0.06)))
-                        .overlay(
-                            LinearGradient(
-                                colors: [Color.white.opacity(isFocused ? 0.18 : 0.11), .clear],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .clipShape(barShape)
-                        )
-                        .overlay(
-                            barShape.strokeBorder(
-                                LinearGradient(
-                                    colors: isFocused
-                                        ? [p.accentLight.opacity(0.85), p.violet.opacity(0.65)]
-                                        : [Color.white.opacity(0.28), p.edge],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: isFocused ? 1.35 : 0.9
-                            )
-                        )
-                )
-                .shadow(
-                    color: isFocused ? p.accent.opacity(0.26) : Color.black.opacity(0.18),
-                    radius: isFocused ? 14 : 6,
-                    y: 4
-                )
-
-            if isFocused || !query.isEmpty || results != nil {
-                Button("Annuler") {
-                    withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) {
-                        query = ""
-                        suggestions = []
-                        results = nil
-                        searchError = nil
-                        isFocused = false
-                    }
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(p.textPrimary)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .animation(.spring(response: 0.34, dampingFraction: 0.85), value: isFocused)
-        .animation(.spring(response: 0.30, dampingFraction: 0.85), value: query.isEmpty)
-    }
-
     private func handleQueryChange(_ val: String) {
         suggestTask?.cancel()
         searchTask?.cancel()
@@ -1068,7 +1001,7 @@ struct SearchView: View {
                 }
             }
         }
-        .padding(.bottom, player.current != nil ? 142 : 84)
+        .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
     }
 
     @ViewBuilder
@@ -1095,7 +1028,7 @@ struct SearchView: View {
             }
         }
         .padding(.top, 8)
-        .padding(.bottom, player.current != nil ? 142 : 84)
+        .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
     }
 
     @ViewBuilder
@@ -1352,7 +1285,7 @@ struct SearchView: View {
             }
         }
         .padding(.top, 8)
-        .padding(.bottom, player.current != nil ? 142 : 84)
+        .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
     }
 
     @ViewBuilder
@@ -1589,7 +1522,7 @@ struct SearchView: View {
                 }
             }
         }
-        .padding(.bottom, player.current != nil ? 142 : 84)
+        .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
     }
 }
 

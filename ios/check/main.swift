@@ -1,4 +1,5 @@
 // Run by the CI build before cross-compiling for iOS: verifies search, moods, audio quality selection, and LRC lyrics parsing.
+import AVFoundation
 import Foundation
 
 func row(_ id: String?, _ title: String, _ meta: String) -> String {
@@ -790,5 +791,70 @@ let fallbackStream = ResolvedStream(
 let pickedFallback = ZsoundAudioExtractor.pickFastFallbackFormat(from: fallbackStream, excluding: 141)
 precondition(pickedFallback?.itag == 140, "pickFastFallbackFormat should pick itag 140 over 141")
 precondition(ZsoundAudioExtractor.refreshMarginSeconds == 600, "refreshMarginSeconds should be 600s")
+
+// 21. v0.0.12 ReleaseRadar word-boundary labeling, announcementLine, LRU caps & 32-bit float DSP limiter
+precondition(ZsoundAudioDiskCache.allowedCapsMB == [1024, 2048, 5120], "Cache caps must be 1 Go / 2 Go / 5 Go")
+let depuisCol = CollectionItem(id: "c_depuis", kind: .album, title: "Depuis le début", subtitle: "2026")
+precondition(DiscographyHelper.releaseTypeLabel(for: depuisCol) != "EP", "Substring 'ep' inside 'Depuis' must NOT be tagged EP")
+precondition(DiscographyHelper.releaseTypeLabel(for: depuisCol, fromSinglesShelf: true) == "Single", "Singles shelf fallback must be Single")
+let monEpCol = CollectionItem(id: "c_ep", kind: .album, title: "Mon EP", subtitle: "2026")
+precondition(DiscographyHelper.releaseTypeLabel(for: monEpCol) == "EP", "Word 'EP' must be tagged EP")
+precondition(DiscographyHelper.releaseTypeLabel(for: depuisCol, trackCount: 1) == "Single", "1-track collection must be Single")
+precondition(DiscographyHelper.releaseTypeLabel(for: depuisCol, trackCount: 5) == "EP", "5-track collection must be EP")
+precondition(DiscographyHelper.releaseTypeLabel(for: depuisCol, trackCount: 12) == "Album", "12-track collection must be Album")
+
+let dropSingle = ReleaseRadarItem(id: "r1", collection: depuisCol, artistName: "La Mano", artistId: "UC_lm", releaseYear: 2026, releaseType: "Single", badge: .today, sortScore: 100)
+let dropSon = ReleaseRadarItem(id: "r2", collection: depuisCol, artistName: "La Mano", artistId: "UC_lm", releaseYear: 2026, releaseType: "Single", badge: .today, sortScore: 100, isStandaloneTrack: true)
+let dropEP = ReleaseRadarItem(id: "r3", collection: monEpCol, artistName: "La Mano", artistId: "UC_lm", releaseYear: 2026, releaseType: "EP", badge: .new, sortScore: 90)
+let dropAlbum = ReleaseRadarItem(id: "r4", collection: depuisCol, artistName: "La Mano", artistId: "UC_lm", releaseYear: 2026, releaseType: "Album", badge: .new, sortScore: 80)
+precondition(dropSingle.announcementLine == "La Mano a sorti un single", "Single announcement mismatch: \(dropSingle.announcementLine)")
+precondition(dropSon.announcementLine == "La Mano a sorti un son", "Son announcement mismatch: \(dropSon.announcementLine)")
+precondition(dropEP.announcementLine == "La Mano a sorti un EP", "EP announcement mismatch: \(dropEP.announcementLine)")
+precondition(dropAlbum.announcementLine == "La Mano a sorti un album", "Album announcement mismatch: \(dropAlbum.announcementLine)")
+
+var limiterTest = TruePeakLimiterState()
+limiterTest.configure(sampleRate: 48000)
+var limitedPeak: Float = 0
+for _ in 0..<200 {
+    let s = limiterTest.process(1.8)
+    limitedPeak = max(limitedPeak, abs(s))
+}
+precondition(limitedPeak <= TruePeakLimiterState.ceiling + 0.0001, "Limiter must tame overs: \(limitedPeak)")
+precondition(abs(limiterTest.process(0.0)) == 0, "Limiter must stay silent on silence")
+let normBoost = ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: -4.0)
+let normCut = ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: 4.0)
+precondition(normBoost > 1.5 && normCut < 0.7, "LUFS normalization gain direction mismatch")
+let mergedClarity = ZSEqualizerDSP.mergedBands(bandsDb: [0, 0, 0, 0, 0, 0], zsEnhancement: true)
+precondition(mergedClarity[5] > 1.0 && mergedClarity[0] > 0.4, "ZS clarity EQ offsets mismatch")
+
+// 22. Streaming cache loader: sparse byte ranges, then a real AVURLAsset load (server cuts the first response halfway)
+var receivedBytes = IndexSet(integersIn: 0..<100)
+receivedBytes.insert(integersIn: 200..<300)
+precondition(ZSAudioResourceLoaderDelegate.firstMissingByte(in: receivedBytes, from: 0, total: 300) == 100, "Gap must start after the first run")
+precondition(ZSAudioResourceLoaderDelegate.firstMissingByte(in: receivedBytes, from: 150, total: 300) == 150, "Offset inside a gap is the gap")
+precondition(ZSAudioResourceLoaderDelegate.firstMissingByte(in: receivedBytes, from: 200, total: 300) == nil, "Tail is complete")
+
+if let raw = ProcessInfo.processInfo.environment["ZS_LOADER_TEST_URL"], let remote = URL(string: raw) {
+    let finished = DispatchSemaphore(value: 0)
+    Task.detached {
+        let format = AudioFormat(itag: 140, url: remote, codec: "AAC", kbps: 128, sampleRate: 44100, contentLength: 0, isHLS: false)
+        let cached = AsyncStream<Void>.makeStream()
+        let loader = ZSAudioResourceLoaderDelegate(trackId: "loader-check", format: format, quality: .zs, loudnessDb: -3) {
+            cached.continuation.finish()
+        }
+        let asset = AVURLAsset(url: ZSAudioResourceLoaderDelegate.proxyURL(for: remote)!)
+        asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+        let seconds = try await asset.load(.duration).seconds
+        precondition(abs(seconds - 60) < 1, "Proxied asset duration mismatch: \(seconds)")
+        for await _ in cached.stream {}
+        let hit = await ZsoundAudioDiskCache.shared.cachedFile(for: "loader-check")
+        let reference = try await URLSession.shared.data(from: remote).0
+        precondition(hit?.entry.loudnessDb == -3, "Cached entry must keep its loudness")
+        precondition(try! Data(contentsOf: hit!.url) == reference, "Cached bytes differ from the remote file")
+        finished.signal()
+    }
+    precondition(finished.wait(timeout: .now() + 45) == .success, "Streaming cache loader timed out")
+    print("streaming cache loader ok")
+}
 
 print("all iOS core checks ok")

@@ -1,4 +1,4 @@
-// Zsound iOS: Real-time MTAudioProcessingTap hook powering 6-band EQ, Bass Boost & Mono Audio with 0-CPU bypass.
+// Zsound iOS: Real-time 32-bit float MTAudioProcessingTap powering 6-band EQ, ZS Quality Enhancement, LUFS normalization & true-peak limiter.
 import AVFoundation
 import MediaToolbox
 import os
@@ -8,12 +8,15 @@ struct AudioDSPConfig: Sendable {
     var bandsDb: [Double] = [0, 0, 0, 0, 0, 0]
     var bassBoostDb: Double = 0
     var monoAudio: Bool = false
-    var zsHiFiEnhancer: Bool = false
+    var zsHiFiEnhancer: Bool = true
+    var normalizeVolume: Bool = false
     var version: UInt64 = 0
 }
 
 private final class TapContext {
     let dsp: LiveAudioDSP
+    /// LUFS boost of this deck's track. Attenuation is applied by AVPlayer.volume, so it never counts twice.
+    let boost: Float
     var sampleRate: Double = 44100
     var cachedVersion: UInt64 = .max
     var coeffs: [BiquadCoeffs] = Array(repeating: .identity, count: 6)
@@ -21,8 +24,9 @@ private final class TapContext {
     var stateL = BiquadChannelState()
     var stateR = BiquadChannelState()
 
-    init(dsp: LiveAudioDSP) {
+    init(dsp: LiveAudioDSP, boost: Float) {
         self.dsp = dsp
+        self.boost = boost
     }
 }
 
@@ -52,6 +56,8 @@ private func zsTapPrepare(
     ctx.sampleRate = sr > 0 ? sr : 44100
     ctx.stateL.reset()
     ctx.stateR.reset()
+    ctx.stateL.configureLimiter(sampleRate: ctx.sampleRate)
+    ctx.stateR.configureLimiter(sampleRate: ctx.sampleRate)
     ctx.cachedVersion = .max
 }
 
@@ -70,19 +76,18 @@ private func zsTapProcess(
 
     let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
     let cfg = ctx.dsp.snapshot()
-    let activeEQ = cfg.eqEnabled
-    if !activeEQ && !cfg.monoAudio {
+    let boost = cfg.normalizeVolume ? ctx.boost : 1.0
+    let activeDSP = cfg.eqEnabled || cfg.zsHiFiEnhancer || boost > 1.001
+    if !activeDSP && !cfg.monoAudio {
         return
     }
 
     if cfg.version != ctx.cachedVersion {
         let baseBands = cfg.eqEnabled ? cfg.bandsDb : [0, 0, 0, 0, 0, 0]
-        let mergedBands = (0..<6).map { idx in
-            idx < baseBands.count ? baseBands[idx] : 0.0
-        }
+        let merged = ZSEqualizerDSP.mergedBands(bandsDb: baseBands, zsEnhancement: cfg.zsHiFiEnhancer)
         let bass = cfg.eqEnabled ? cfg.bassBoostDb : 0.0
-        ctx.coeffs = ZSEqualizerDSP.computeAll(bandsDb: mergedBands, bassBoostDb: bass, sampleRate: ctx.sampleRate)
-        ctx.preamp = ZSEqualizerDSP.preampGain(bandsDb: mergedBands, bassBoostDb: bass)
+        ctx.coeffs = ZSEqualizerDSP.computeAll(bandsDb: merged, bassBoostDb: bass, sampleRate: ctx.sampleRate)
+        ctx.preamp = ZSEqualizerDSP.preampGain(bandsDb: merged, bassBoostDb: bass) * boost
         ctx.cachedVersion = cfg.version
     }
 
@@ -100,7 +105,7 @@ private func zsTapProcess(
             frameCount: frames,
             coeffs: ctx.coeffs,
             preamp: ctx.preamp,
-            eqEnabled: activeEQ,
+            eqEnabled: activeDSP,
             mono: cfg.monoAudio,
             stateL: &ctx.stateL,
             stateR: &ctx.stateR
@@ -115,13 +120,12 @@ private func zsTapProcess(
                 frameCount: frames,
                 coeffs: ctx.coeffs,
                 preamp: ctx.preamp,
-                eqEnabled: activeEQ,
+                eqEnabled: activeDSP,
                 mono: false,
                 stateL: &ctx.stateL,
                 stateR: &ctx.stateR
             )
         } else if channels == 2 {
-            // Interleaved stereo zero-allocation processing
             for i in 0..<frames {
                 let idx = i * 2
                 var l = ptr[idx]
@@ -131,9 +135,9 @@ private func zsTapProcess(
                     l = m
                     r = m
                 }
-                if activeEQ {
-                    l = ctx.stateL.process(l * ctx.preamp, coeffs: ctx.coeffs)
-                    r = ctx.stateR.process(r * ctx.preamp, coeffs: ctx.coeffs)
+                if activeDSP {
+                    l = ctx.stateL.process(l * ctx.preamp, coeffs: ctx.coeffs, applyLimiter: true)
+                    r = ctx.stateR.process(r * ctx.preamp, coeffs: ctx.coeffs, applyLimiter: true)
                 }
                 ptr[idx] = l
                 ptr[idx + 1] = r
@@ -163,14 +167,26 @@ final class LiveAudioDSP: @unchecked Sendable {
         }
     }
 
+    func updateZSQualityEnhancement(_ enabled: Bool) {
+        updateHiFiEnhancer(enabled)
+    }
+
+    func updateNormalization(_ enabled: Bool) {
+        lock.withLock { cfg in
+            guard cfg.normalizeVolume != enabled else { return }
+            cfg.normalizeVolume = enabled
+            cfg.version &+= 1
+        }
+    }
+
     func snapshot() -> AudioDSPConfig {
         lock.withLock { $0 }
     }
 
     @MainActor
-    func attach(to item: AVPlayerItem, asset: AVURLAsset) async {
+    func attach(to item: AVPlayerItem, asset: AVURLAsset, loudnessDb: Double?) async {
         guard let track = (try? await asset.loadTracks(withMediaType: .audio))?.first else { return }
-        let context = TapContext(dsp: self)
+        let context = TapContext(dsp: self, boost: max(1.0, ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: loudnessDb)))
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: Unmanaged.passUnretained(context).toOpaque(),
@@ -180,21 +196,12 @@ final class LiveAudioDSP: @unchecked Sendable {
             unprepare: zsTapUnprepare,
             process: zsTapProcess
         )
-        #if compiler(>=6.2)
         var tapOut: MTAudioProcessingTap?
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PreEffects, &tapOut)
         _ = context
         guard status == noErr, let tap = tapOut else {
             return
         }
-        #else
-        var tapOut: Unmanaged<MTAudioProcessingTap>?
-        let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PreEffects, &tapOut)
-        _ = context
-        guard status == noErr, let tap = tapOut?.takeRetainedValue() else {
-            return
-        }
-        #endif
         let params = AVMutableAudioMixInputParameters(track: track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()

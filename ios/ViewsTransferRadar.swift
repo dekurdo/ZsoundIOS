@@ -97,9 +97,14 @@ struct ReleaseRadarSection: View {
                                             .foregroundColor(p.textPrimary)
                                             .lineLimit(1)
 
+                                        Text(drop.announcementLine)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundColor(p.isOLED ? p.textSecondary : p.accentLight)
+                                            .lineLimit(1)
+
                                         let relDate = DiscographyHelper.relativeDateLabel(from: drop.releaseDate, year: drop.releaseYear)
-                                        Text(relDate.isEmpty ? drop.artistName : "\(drop.artistName) · \(relDate)")
-                                            .font(.system(size: 12))
+                                        Text(relDate.isEmpty ? drop.releaseType : "\(drop.releaseType) · \(relDate)")
+                                            .font(.system(size: 11))
                                             .foregroundColor(p.textMuted)
                                             .lineLimit(1)
                                     }
@@ -198,7 +203,7 @@ struct ReleaseRadarDetailView: View {
                                             .foregroundColor(p.textPrimary)
                                             .lineLimit(1)
                                         let relDate = DiscographyHelper.relativeDateLabel(from: drop.releaseDate, year: drop.releaseYear)
-                                        let metaLine = [drop.artistName, drop.releaseType, relDate]
+                                        let metaLine = [drop.announcementLine, relDate]
                                             .filter { !$0.isEmpty }
                                             .joined(separator: " · ")
                                         Text(metaLine)
@@ -275,7 +280,7 @@ struct ReleaseRadarDetailView: View {
                     }
                 }
             }
-            .padding(.bottom, player.current != nil ? 142 : 84)
+            .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
         }
         .scrollIndicators(.hidden)
         .background(ZSBackgroundView())

@@ -902,7 +902,7 @@ struct CollectionDetailView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, player.current != nil ? 142 : 84)
+                .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
             }
         }
         .scrollIndicators(.hidden)
@@ -1146,7 +1146,7 @@ struct LocalCollectionView: View {
                     }
                 }
             }
-            .padding(.bottom, player.current != nil ? 142 : 84)
+            .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
         }
         .scrollIndicators(.hidden)
         .background(ZSBackgroundView())
@@ -1705,7 +1705,7 @@ struct ArtistDetailView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, player.current != nil ? 142 : 84)
+                .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
             }
         }
         .scrollIndicators(.hidden)
@@ -1817,7 +1817,7 @@ struct MoodDetailView: View {
                     }
                 }
             }
-            .padding(.bottom, player.current != nil ? 142 : 84)
+            .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
         }
         .scrollIndicators(.hidden)
         .background(ZSBackgroundView())
@@ -1977,6 +1977,43 @@ struct TrackActionSheet: View {
                             sheetAction(icon: "opticaldisc", tint: p.textMuted, label: "Voir l'album") {
                                 nav.openAlbum(id: albumId, title: track.album)
                             }
+                        }
+
+                        Menu {
+                            ForEach([0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 2.0], id: \.self) { spd in
+                                let active = abs(library.playbackSpeed - spd) < 0.01
+                                Button {
+                                    Haptics.selection()
+                                    library.playbackSpeed = spd
+                                    player.applyPlaybackSpeed()
+                                    let txt = spd == 1.0 ? "1×" : String(format: "%.2g×", spd)
+                                    player.showToast("Vitesse : \(txt)")
+                                } label: {
+                                    let txt = spd == 1.0 ? "1× (Normal)" : String(format: "%.2g×", spd)
+                                    if active {
+                                        Label(txt, systemImage: "checkmark")
+                                    } else {
+                                        Text(txt)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 16) {
+                                Image(systemName: "gauge.with.dots.needle.67percent")
+                                    .font(.system(size: 19))
+                                    .foregroundColor(abs(library.playbackSpeed - 1.0) > 0.01 ? p.accentLight : p.textMuted)
+                                    .frame(width: 26)
+                                Text("Vitesse de lecture")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Spacer()
+                                Text(abs(library.playbackSpeed - 1.0) < 0.01 ? "1×" : String(format: "%.2g×", library.playbackSpeed))
+                                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                                    .foregroundColor(p.textMuted)
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 13)
+                            .contentShape(Rectangle())
                         }
 
                         if let shareURL = URL(string: "https://music.youtube.com/watch?v=\(track.id)") {

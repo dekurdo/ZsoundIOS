@@ -7,13 +7,13 @@ Lecteur musical natif iOS (SwiftUI + AVPlayer) — interface **Zsound Bleu** & *
 Ajoute la source officielle directement dans **AltStore → Browse → Sources → `+`** :
 
 ```text
-https://raw.githubusercontent.com/2dekur/zsmobile/main/source.json
+https://raw.githubusercontent.com/dekurdo/ZsoundIOS/main/source.json
 ```
 
 Ou télécharge le dernier `.ipa` directement (Sideloadly / AltStore) :
 
-- **Dernière release (.ipa)** : https://github.com/2dekur/zsmobile/releases/latest/download/Zsound.ipa
+- **Dernière release (.ipa)** : https://github.com/dekurdo/ZsoundIOS/releases/latest/download/Zsound.ipa
 
 ## Compilation automatique
 
-Chaque push sur `main` vérifie les parseurs et l'algorithme (`ios/check/main.swift`), compile l'app pour `arm64-apple-ios16.0`, publie `Zsound.ipa` dans les Releases GitHub et met à jour `source.json`.
+Chaque push sur `main` vérifie les parseurs et l'algorithme (`ios/check/main.swift`), compile l'app avec le SDK iOS 27 (iOS 26 minimum, Liquid Glass natif sans repli), publie `Zsound.ipa` dans les Releases GitHub et met à jour `source.json`.

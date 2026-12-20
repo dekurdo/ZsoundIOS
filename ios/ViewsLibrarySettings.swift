@@ -246,7 +246,7 @@ struct LibraryView: View {
                         .padding(.top, 24)
                 }
             }
-            .padding(.bottom, player.current != nil ? 142 : 84)
+            .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
         }
         .scrollIndicators(.hidden)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -345,8 +345,15 @@ struct SettingsView: View {
     @State private var isCheckingUpdate = false
     @State private var updateAvailable = false
 
-    private let sourceURLString = "https://raw.githubusercontent.com/2dekur/zsmobile/main/source.json"
+    private let sourceURLString = "https://raw.githubusercontent.com/dekurdo/ZsoundIOS/main/source.json"
 #endif
+
+    private var eqSummary: String {
+        guard library.eqEnabled else { return "Désactivé" }
+        let title: String = library.eqPreset.title
+        guard library.bassBoostDb > 0 else { return title }
+        return title + String(format: " · Bass +%.1f dB", library.bassBoostDb)
+    }
 
     private var appVersion: String {
         if let display = Bundle.main.infoDictionary?["ZsoundDisplayVersion"] as? String, !display.isEmpty {
@@ -433,12 +440,31 @@ struct SettingsView: View {
 
                         Divider().background(p.edge)
 
+                        Toggle(isOn: $library.zsQualityEnhancement) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("ZS Quality Enhancement")
+                                    .font(.system(size: 15.5, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                Text("Traitement 32-bit float : limiteur true-peak doux et clarté subtile")
+                                    .font(.system(size: 12.5))
+                                    .foregroundColor(p.textMuted)
+                            }
+                        }
+                        .tint(p.accent)
+                        .onChange(of: library.zsQualityEnhancement) { _ in
+                            player.syncDSP()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        Divider().background(p.edge)
+
                         Toggle(isOn: $library.normalizeVolume) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Normaliser le volume")
                                     .font(.system(size: 15.5, weight: .medium))
                                     .foregroundColor(p.textPrimary)
-                                Text("Équilibre le niveau sonore (désactivé automatiquement en ZS Quality)")
+                                Text("Équilibre le niveau sonore en temps réel (LUFS / ReplayGain)")
                                     .font(.system(size: 12.5))
                                     .foregroundColor(p.textMuted)
                             }
@@ -446,6 +472,7 @@ struct SettingsView: View {
                         .tint(p.accent)
                         .onChange(of: library.normalizeVolume) { _ in
                             player.applyLoudnessNormalization()
+                            player.syncDSP()
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
@@ -461,9 +488,7 @@ struct SettingsView: View {
                                     Text("Égaliseur 6 bandes & Bass Boost")
                                         .font(.system(size: 15.5, weight: .medium))
                                         .foregroundColor(p.textPrimary)
-                                    Text(library.eqEnabled
-                                         ? "\(library.eqPreset.title)\(library.bassBoostDb > 0 ? String(format: " · Bass +%.1f dB", library.bassBoostDb) : "")"
-                                         : "Désactivé")
+                                    Text(eqSummary)
                                         .font(.system(size: 12.5))
                                         .foregroundColor(library.eqEnabled ? p.accentLight : p.textMuted)
                                 }
@@ -1112,9 +1137,9 @@ struct SettingsView: View {
                                 Spacer()
                             }
                             Picker("Taille max du cache audio", selection: $audioCacheCapMB) {
-                                Text("250 Mo").tag(250)
-                                Text("500 Mo").tag(500)
                                 Text("1 Go").tag(1024)
+                                Text("2 Go").tag(2048)
+                                Text("5 Go").tag(5120)
                             }
                             .pickerStyle(.segmented)
                             .onChange(of: audioCacheCapMB) { newCap in
@@ -1229,7 +1254,7 @@ struct SettingsView: View {
                         .padding(16)
                     }
                 }
-                .padding(.bottom, player.current != nil ? 142 : 84)
+                .padding(.bottom, ZSDockLayout.bottomClearance(hasMiniPlayer: player.current != nil))
             }
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

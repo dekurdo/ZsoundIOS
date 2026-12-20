@@ -62,10 +62,10 @@ final class ReleaseRadarStore: ObservableObject {
             return
         }
         items = decoded.items.filter { item in
-            item.releaseDate != nil && DiscographyHelper.isWithinFreshnessWindow(
+            DiscographyHelper.isWithinFreshnessWindow(
                 date: item.releaseDate,
                 year: item.releaseYear,
-                maxDays: 21,
+                maxDays: 28,
                 now: now
             )
         }
@@ -92,7 +92,14 @@ final class ReleaseRadarStore: ObservableObject {
         let curDay = DiscographyHelper.localDayKey(for: now)
         if cachedFridayKey != curFriday || cachedDayKey != curDay { return true }
         guard let last = lastUpdated, !items.isEmpty else { return true }
-        return now.timeIntervalSince(last) >= 2 * 3600
+        let cal = Calendar.current
+        // Refresh aggressively around midnight drop windows (Thu 23:55 -> Fri 02:00)
+        let hour = cal.component(.hour, from: now)
+        let weekday = cal.component(.weekday, from: now)
+        if (weekday == 5 && hour == 23) || (weekday == 6 && hour <= 2) {
+            return now.timeIntervalSince(last) >= 15 * 60
+        }
+        return now.timeIntervalSince(last) >= 60 * 60
     }
 
     func refreshIfStale(library: LibraryStore) {
@@ -126,16 +133,23 @@ final class ReleaseRadarStore: ObservableObject {
 
     private func runRefresh(library: LibraryStore, forceRefresh: Bool) async {
         let followedArtists = library.saved.filter { $0.kind == .artist }
-        let topNames = library.topRecommendedArtists(limit: 5)
+        let topNames = library.topRecommendedArtists(limit: 20)
 
         isLoading = true
         defer { isLoading = false }
 
-        var targets: [(id: String, name: String)] = followedArtists.prefix(6).map { ($0.id, $0.title) }
+        var targets: [(id: String, name: String)] = followedArtists.map { ($0.id, $0.title) }
         var seenIds = Set(targets.map(\.id))
         var seenNames = Set(targets.map { $0.name.lowercased() })
 
-        for rawName in topNames where targets.count < 8 {
+        // Expand candidate artist pool from recommendations, likes, and recents (up to 28 artists)
+        var extraNames = topNames
+        for t in (library.likes.prefix(40) + library.recents.prefix(40)) {
+            let primary = t.resolvedArtists.first?.name ?? t.artist
+            if !primary.isEmpty { extraNames.append(primary) }
+        }
+
+        for rawName in extraNames where targets.count < 28 {
             let norm = rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !norm.isEmpty, !seenNames.contains(norm) else { continue }
             if Task.isCancelled { return }
@@ -151,32 +165,35 @@ final class ReleaseRadarStore: ObservableObject {
         var collected: [ReleaseRadarItem] = []
 
         async let globalNewReleasesTask = YouTube.newReleases()
-        async let editorialFRTask = Self.fetchEditorialFRReleases(now: now)
+        let shouldIncludeEditorial = targets.isEmpty
+        async let editorialFRTask = shouldIncludeEditorial ? Self.fetchEditorialFRReleases(now: now) : []
 
         var hintsByArtist: [String: [ItunesReleaseHint]] = [:]
 
-        // 1. Followed & top-affinity artists discographies + exact iTunes FR release dates
+        // 1. Followed & listened artists discographies + Deezer Artist API + iTunes Lookup (sorted by recency)
         await withTaskGroup(of: (String, [ItunesReleaseHint], [ReleaseRadarItem]).self) { group in
             for target in targets {
                 group.addTask {
                     guard !Task.isCancelled else { return (target.id, [], []) }
                     async let pageTask = try? YouTube.artist(id: target.id, forceRefresh: forceRefresh)
-                    async let hintsTask = Self.fetchItunesReleaseDates(artistName: target.name)
-                    let hints = await hintsTask
+                    async let deezerHintsTask = Self.fetchDeezerArtistReleases(artistName: target.name)
+                    async let itunesHintsTask = Self.fetchItunesReleaseDates(artistName: target.name)
+                    let (deezerHints, itunesHints) = await (deezerHintsTask, itunesHintsTask)
+                    let hints = deezerHints + itunesHints
                     guard let page = await pageTask else { return (target.id, hints, []) }
                     let artistDisplay = page.name.isEmpty ? target.name : page.name
                     let discog = DiscographyHelper.categorize(artist: page, now: now)
 
-                    var candidates: [(col: CollectionItem, isTopInShelf: Bool)] = []
+                    var candidates: [(col: CollectionItem, isTopInShelf: Bool, fromSingles: Bool)] = []
                     var seenCand = Set<String>()
-                    let buckets: [[CollectionItem]] = [
-                        Array(discog.singles.prefix(3)),
-                        Array(discog.albumsAndEPs.prefix(2)),
-                        Array(discog.appearsOnCollections.prefix(3)),
+                    let buckets: [(list: [CollectionItem], fromSingles: Bool)] = [
+                        (Array(discog.singles.prefix(4)), true),
+                        (Array(discog.albumsAndEPs.prefix(3)), false),
+                        (Array(discog.appearsOnCollections.prefix(2)), false),
                     ]
                     for bucket in buckets {
-                        for (pos, col) in bucket.enumerated() where seenCand.insert(col.id).inserted {
-                            candidates.append((col, pos == 0))
+                        for (pos, col) in bucket.list.enumerated() where seenCand.insert(col.id).inserted {
+                            candidates.append((col, pos == 0, bucket.fromSingles))
                         }
                     }
 
@@ -192,14 +209,15 @@ final class ReleaseRadarStore: ObservableObject {
                         guard DiscographyHelper.isWithinFreshnessWindow(
                             date: exactDate,
                             year: effectiveYr,
-                            maxDays: 21,
+                            maxDays: 28,
                             now: now
                         ) else { continue }
 
                         if exactDate == nil && !entry.isTopInShelf { continue }
 
-                        var cleanType = matchedHint?.releaseType ?? DiscographyHelper.releaseTypeLabel(for: col)
-                        if cleanType.isEmpty { cleanType = "Single" }
+                        var cleanType = matchedHint?.releaseType
+                            ?? DiscographyHelper.releaseTypeLabel(for: col, fromSinglesShelf: entry.fromSingles)
+                        if cleanType.isEmpty { cleanType = entry.fromSingles ? "Single" : "Album" }
 
                         let badge: ReleaseBadge = {
                             if DiscographyHelper.isReleasedToday(date: exactDate, subtitle: col.subtitle, now: now) {
@@ -217,7 +235,7 @@ final class ReleaseRadarStore: ObservableObject {
                         }()
 
                         let sortEpoch: Int = exactDate.map { Int($0.timeIntervalSince1970) }
-                            ?? (Int(now.timeIntervalSince1970) - 25 * 86_400)
+                            ?? (Int(now.timeIntervalSince1970) - 20 * 86_400)
 
                         out.append(ReleaseRadarItem(
                             id: col.id,
@@ -343,9 +361,8 @@ final class ReleaseRadarStore: ObservableObject {
 
         guard !Task.isCancelled else { return }
 
-        // Drop undated older albums once we have >= 3 real date-verified drops
-        let datedCount = collected.filter { $0.releaseDate != nil }.count
-        let filtered = datedCount >= 3 ? collected.filter { $0.releaseDate != nil } : collected
+        // Keep followed/listened artists' drops even when an external date lookup didn't match yet
+        let filtered = collected
 
         let targetIdSet = Set(targets.map(\.id))
         var seenColIds = Set<String>()
@@ -451,14 +468,73 @@ final class ReleaseRadarStore: ObservableObject {
         if let exact = hints.first(where: { $0.normTitle == needle }) {
             return exact
         }
-        return hints.first { $0.normTitle.contains(needle) || needle.contains($0.normTitle) }
+        guard needle.count >= 4 else { return nil }
+        return hints.first { hint in
+            guard hint.normTitle.count >= 4 else { return false }
+            let ratio = Double(min(hint.normTitle.count, needle.count)) / Double(max(hint.normTitle.count, needle.count))
+            return ratio >= 0.72 && (hint.normTitle.hasPrefix(needle) || needle.hasPrefix(hint.normTitle))
+        }
+    }
+
+    private nonisolated static func fetchDeezerArtistReleases(artistName: String) async -> [ItunesReleaseHint] {
+        let trimmed = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let searchURL = URL(string: "https://api.deezer.com/search/artist?q=\(encoded)&limit=3")
+        else { return [] }
+
+        var req = URLRequest(url: searchURL, timeoutInterval: 4.0)
+        req.setValue("Zsound/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let artists = root["data"] as? [[String: Any]]
+        else { return [] }
+
+        let normTarget = normalizeTitle(trimmed)
+        guard let best = artists.first(where: { normalizeTitle($0["name"] as? String ?? "") == normTarget }) ?? artists.first,
+              let artistId = best["id"] as? Int,
+              let albumsURL = URL(string: "https://api.deezer.com/artist/\(artistId)/albums?limit=15")
+        else { return [] }
+
+        var albumReq = URLRequest(url: albumsURL, timeoutInterval: 4.0)
+        albumReq.setValue("Zsound/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (albumData, albumResp) = try? await URLSession.shared.data(for: albumReq),
+              (albumResp as? HTTPURLResponse)?.statusCode == 200,
+              let albumRoot = try? JSONSerialization.jsonObject(with: albumData) as? [String: Any],
+              let rows = albumRoot["data"] as? [[String: Any]]
+        else { return [] }
+
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd"
+
+        var out: [ItunesReleaseHint] = []
+        for row in rows {
+            guard let title = row["title"] as? String,
+                  let dateStr = row["release_date"] as? String,
+                  let parsedDate = fmt.date(from: dateStr)
+            else { continue }
+            let rawType = (row["record_type"] as? String ?? "").lowercased()
+            let label: String? = {
+                if rawType == "single" { return "Single" }
+                if rawType == "ep" { return "EP" }
+                if rawType == "album" { return "Album" }
+                return nil
+            }()
+            let cleanNorm = normalizeTitle(title)
+            if !cleanNorm.isEmpty {
+                out.append(ItunesReleaseHint(normTitle: cleanNorm, date: parsedDate, releaseType: label))
+            }
+        }
+        return out
     }
 
     private nonisolated static func fetchItunesReleaseDates(artistName: String) async -> [ItunesReleaseHint] {
         let trimmed = artistName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://itunes.apple.com/search?term=\(encoded)&entity=album&country=FR&limit=15")
+              let url = URL(string: "https://itunes.apple.com/search?term=\(encoded)&entity=musicArtist&country=FR&limit=5")
         else { return [] }
 
         var req = URLRequest(url: url, timeoutInterval: 4.5)
@@ -473,26 +549,38 @@ final class ReleaseRadarStore: ObservableObject {
         isoFmt.formatOptions = [.withInternetDateTime]
         let normArtist = normalizeTitle(trimmed)
 
+        let matchedArtist = rows.first { normalizeTitle($0["artistName"] as? String ?? "") == normArtist } ?? rows.first
+        guard let artistId = matchedArtist?["artistId"] as? Int,
+              let lookupURL = URL(string: "https://itunes.apple.com/lookup?id=\(artistId)&entity=album&country=FR&sort=recent&limit=15")
+        else { return [] }
+
+        var lookupReq = URLRequest(url: lookupURL, timeoutInterval: 4.5)
+        lookupReq.setValue("Zsound/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (lookupData, lookupResp) = try? await URLSession.shared.data(for: lookupReq),
+              (lookupResp as? HTTPURLResponse)?.statusCode == 200,
+              let lookupRoot = try? JSONSerialization.jsonObject(with: lookupData) as? [String: Any],
+              let albumRows = lookupRoot["results"] as? [[String: Any]]
+        else { return [] }
+
         var out: [ItunesReleaseHint] = []
-        for row in rows {
-            let rowArtist = normalizeTitle(row["artistName"] as? String ?? "")
-            if !normArtist.isEmpty && !rowArtist.isEmpty && !rowArtist.contains(normArtist) && !normArtist.contains(rowArtist) {
-                continue
-            }
-            guard let colName = row["collectionName"] as? String,
+        for row in albumRows {
+            guard (row["wrapperType"] as? String) == "collection",
+                  let colName = row["collectionName"] as? String,
                   let dateStr = row["releaseDate"] as? String,
                   let parsedDate = isoFmt.date(from: dateStr)
             else { continue }
             let trackCount = row["trackCount"] as? Int
             let lowName = colName.lowercased()
             let kind: String? = {
-                if lowName.contains("- single") || (trackCount != nil && trackCount! <= 2) { return "Single" }
-                if lowName.contains("- ep") || (trackCount != nil && trackCount! <= 6) { return "EP" }
+                if lowName.contains(" - single") || (trackCount != nil && trackCount! <= 2) { return "Single" }
+                if lowName.contains(" - ep") || (trackCount != nil && trackCount! <= 6) { return "EP" }
                 if trackCount != nil && trackCount! > 6 { return "Album" }
                 return nil
             }()
-            let cleanNorm = normalizeTitle(colName.replacingOccurrences(of: " - Single", with: "", options: .caseInsensitive)
-                .replacingOccurrences(of: " - EP", with: "", options: .caseInsensitive))
+            let cleanNorm = normalizeTitle(
+                colName.replacingOccurrences(of: " - Single", with: "", options: .caseInsensitive)
+                    .replacingOccurrences(of: " - EP", with: "", options: .caseInsensitive)
+            )
             if !cleanNorm.isEmpty {
                 out.append(ItunesReleaseHint(normTitle: cleanNorm, date: parsedDate, releaseType: kind))
             }

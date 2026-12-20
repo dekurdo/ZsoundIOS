@@ -12,7 +12,7 @@ actor LyricsCache {
 
 enum LyricsService {
     private static let cache = LyricsCache()
-    private static let userAgent = "Zsound-iOS/0.0.1 (https://github.com/2dekur/zsmobile)"
+    private static let userAgent = "Zsound-iOS/0.0.1 (https://github.com/dekurdo/ZsoundIOS)"
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 7

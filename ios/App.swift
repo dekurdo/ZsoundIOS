@@ -90,7 +90,7 @@ private struct OfflineModeTopBanner: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .zsGlassSurface(cornerRadius: 16, isCapsule: true, interactive: true, tint: p.accent.opacity(0.22), isElevated: true)
+        .zsGlassSurface(cornerRadius: 16, isCapsule: true, interactive: true, tint: p.accent.opacity(0.22))
         .padding(.horizontal, 16)
         .padding(.top, 4)
     }
@@ -137,51 +137,19 @@ private struct FloatingDockOverlay: View {
     @EnvironmentObject private var player: PlayerEngine
 
     var body: some View {
-        Group {
-            // Soft bottom feather so scrolling artwork & content pass visibly behind the floating Liquid Glass dock
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: theme.palette.bg.opacity(0.18), location: 0.55),
-                    .init(color: theme.palette.bg.opacity(0.48), location: 1.0),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: player.current != nil ? 128 : 84)
-            .ignoresSafeArea(edges: .bottom)
-            .allowsHitTesting(false)
-
-            // Floating Mini Player + Instagram-style Liquid Glass Tab Bar
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                GlassEffectContainer(spacing: 8) {
-                    floatingDockStack
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 2)
-                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
-                .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
-            } else {
-                floatingDockStack
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 2)
-                    .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
-            }
-            #else
+        // Floating Mini Player + Liquid Glass Tab Bar, no scrim: lists stay visible through the glass.
+        GlassEffectContainer(spacing: ZSDockLayout.gap) {
             floatingDockStack
-                .padding(.horizontal, 16)
-                .padding(.bottom, 2)
-                .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
-                .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
-            #endif
         }
+        .padding(.horizontal, 16)
+        .padding(.bottom, ZSDockLayout.bottomMargin)
+        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: player.current != nil)
+        .animation(.spring(response: 0.28, dampingFraction: 0.84), value: player.toastMessage)
     }
 
     @ViewBuilder
     private var floatingDockStack: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ZSDockLayout.gap) {
             if let toast = player.toastMessage {
                 ToastBanner(text: toast)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -274,7 +242,7 @@ private struct ToastBanner: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .zsGlassSurface(cornerRadius: 16, isCapsule: true, interactive: false, isElevated: true)
+            .zsGlassSurface(cornerRadius: 16, isCapsule: true, interactive: false)
     }
 }
 
