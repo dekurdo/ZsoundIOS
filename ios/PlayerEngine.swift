@@ -226,6 +226,7 @@ final class PlayerEngine: ObservableObject {
             monoAudio: library.monoAudio
         )
         dsp.updateZSQualityEnhancement(library.zsQualityEnhancement)
+        dsp.updateZSProfile(library.zsQualityProfile)
         dsp.updateNormalization(library.normalizeVolume)
     }
 

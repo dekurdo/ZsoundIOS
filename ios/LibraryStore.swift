@@ -23,6 +23,7 @@ struct UserPreferencesSnapshot: Codable, Hashable {
     var downloadQuality: String?
     var fridayRadarNotifications: Bool?
     var zsQualityEnhancement: Bool?
+    var zsQualityProfile: String?
 
     init() {}
 
@@ -48,6 +49,7 @@ struct UserPreferencesSnapshot: Codable, Hashable {
         downloadQuality = try c.decodeIfPresent(String.self, forKey: .downloadQuality)
         fridayRadarNotifications = try c.decodeIfPresent(Bool.self, forKey: .fridayRadarNotifications)
         zsQualityEnhancement = try c.decodeIfPresent(Bool.self, forKey: .zsQualityEnhancement)
+        zsQualityProfile = try c.decodeIfPresent(String.self, forKey: .zsQualityProfile)
     }
 }
 
@@ -192,6 +194,9 @@ final class LibraryStore: ObservableObject {
     @Published var zsQualityEnhancement: Bool {
         didSet { UserDefaults.standard.set(zsQualityEnhancement, forKey: "zs.zsQualityEnhancement"); onPrefChanged() }
     }
+    @Published var zsQualityProfile: ZSQualityProfile {
+        didSet { UserDefaults.standard.set(zsQualityProfile.rawValue, forKey: "zs.zsQualityProfile"); onPrefChanged() }
+    }
 
     private let fileURL: URL
     private let backupURL: URL
@@ -308,6 +313,9 @@ final class LibraryStore: ObservableObject {
             ?? snap?.fridayRadarNotifications ?? fileSnap?.fridayRadarNotifications ?? false
         self.zsQualityEnhancement = UserDefaults.standard.object(forKey: "zs.zsQualityEnhancement") as? Bool
             ?? snap?.zsQualityEnhancement ?? fileSnap?.zsQualityEnhancement ?? true
+        let profileRaw = UserDefaults.standard.string(forKey: "zs.zsQualityProfile")
+            ?? snap?.zsQualityProfile ?? fileSnap?.zsQualityProfile
+        self.zsQualityProfile = profileRaw.flatMap(ZSQualityProfile.init(rawValue:)) ?? .signature
 
         if let payload = loadedResult.payload {
             applyPayload(payload)
@@ -404,6 +412,7 @@ final class LibraryStore: ObservableObject {
         s.downloadQuality = downloadQuality.rawValue
         s.fridayRadarNotifications = fridayRadarNotifications
         s.zsQualityEnhancement = zsQualityEnhancement
+        s.zsQualityProfile = zsQualityProfile.rawValue
         return s
     }
 
@@ -566,6 +575,7 @@ final class LibraryStore: ObservableObject {
         if let v = snap.downloadQuality, let q = AudioQuality(rawValue: v), q != .auto { downloadQuality = q }
         if let v = snap.fridayRadarNotifications { fridayRadarNotifications = v }
         if let v = snap.zsQualityEnhancement { zsQualityEnhancement = v }
+        if let v = snap.zsQualityProfile, let prof = ZSQualityProfile(rawValue: v) { zsQualityProfile = prof }
     }
 
     @discardableResult

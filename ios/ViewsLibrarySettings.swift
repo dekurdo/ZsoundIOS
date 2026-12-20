@@ -457,6 +457,20 @@ struct SettingsView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
 
+                        if library.zsQualityEnhancement {
+                            Picker("Profil ZS Quality", selection: $library.zsQualityProfile) {
+                                ForEach(ZSQualityProfile.allCases) { profile in
+                                    Text(profile.title).tag(profile)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of: library.zsQualityProfile) { _ in
+                                player.syncDSP()
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+                        }
+
                         Divider().background(p.edge)
 
                         Toggle(isOn: $library.normalizeVolume) {

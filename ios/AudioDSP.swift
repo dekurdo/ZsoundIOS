@@ -44,6 +44,31 @@ enum EQPreset: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 }
 
+/// ZS Quality Enhancement tone profiles: gains in dB for [70 Hz low shelf, 300 Hz, 3.2 kHz, 11 kHz high shelf].
+enum ZSQualityProfile: String, CaseIterable, Codable, Identifiable, Sendable {
+    case natural
+    case signature
+    case deepBass
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .natural: return "Naturel"
+        case .signature: return "ZS Signature"
+        case .deepBass: return "Basses profondes"
+        }
+    }
+
+    var gainsDb: [Double] {
+        switch self {
+        case .natural: return [0, 0, 0, 0]
+        case .signature: return [1.25, -0.75, 0.75, 1.0]
+        case .deepBass: return [2.5, -0.75, 0.5, 0.8]
+        }
+    }
+}
+
 struct BiquadCoeffs: Sendable {
     let b0: Float
     let b1: Float
@@ -54,12 +79,15 @@ struct BiquadCoeffs: Sendable {
     static let identity = BiquadCoeffs(b0: 1, b1: 0, b2: 0, a1: 0, a2: 0)
 }
 
-/// Instant-attack, smooth-release limiter: no output sample exceeds the ceiling.
-/// The ceiling sits at -1 dBFS to leave headroom for inter-sample (true) peaks.
+/// Instant-attack, smooth-release limiter at -1 dBTP: no output sample exceeds the ceiling, and
+/// inter-sample (true) peaks are estimated by 2x interpolation between the previous samples.
 struct TruePeakLimiterState: Sendable {
     static let ceiling: Float = 0.891
     var envelope: Float = 0.0
     var releaseCoeff: Float = 0.0025
+    private var h1: Float = 0
+    private var h2: Float = 0
+    private var h3: Float = 0
 
     mutating func configure(sampleRate: Double) {
         releaseCoeff = Float(1.0 - exp(-1.0 / (0.085 * max(8000.0, sampleRate)))) // ~85 ms
@@ -67,19 +95,27 @@ struct TruePeakLimiterState: Sendable {
 
     mutating func reset() {
         envelope = 0.0
+        h1 = 0
+        h2 = 0
+        h3 = 0
     }
 
     @inline(__always)
     mutating func process(_ x: Float) -> Float {
-        let ax = abs(x)
-        envelope = max(ax, envelope + releaseCoeff * (ax - envelope))
+        let mid = (-h3 + 9 * h2 + 9 * h1 - x) / 16
+        h3 = h2
+        h2 = h1
+        h1 = x
+        let peak = max(abs(x), abs(mid))
+        envelope = max(peak, envelope + releaseCoeff * (peak - envelope))
         return envelope > Self.ceiling ? x * (Self.ceiling / envelope) : x
     }
 }
 
 struct BiquadChannelState: Sendable {
-    var z1: [Float] = [0, 0, 0, 0, 0, 0]
-    var z2: [Float] = [0, 0, 0, 0, 0, 0]
+    /// 6 user EQ bands + 4 ZS Quality profile filters.
+    var z1: [Float] = Array(repeating: 0, count: 10)
+    var z2: [Float] = Array(repeating: 0, count: 10)
     var limiter = TruePeakLimiterState()
 
     mutating func configureLimiter(sampleRate: Double) {
@@ -87,7 +123,7 @@ struct BiquadChannelState: Sendable {
     }
 
     mutating func reset() {
-        for i in 0..<6 {
+        for i in 0..<10 {
             z1[i] = 0
             z2[i] = 0
         }
@@ -97,7 +133,7 @@ struct BiquadChannelState: Sendable {
     @inline(__always)
     mutating func process(_ x: Float, coeffs: [BiquadCoeffs], applyLimiter: Bool = true) -> Float {
         var y = x
-        let count = min(6, coeffs.count)
+        let count = min(10, coeffs.count)
         for i in 0..<count {
             let c = coeffs[i]
             let out = c.b0 * y + z1[i]
@@ -113,8 +149,6 @@ enum ZSEqualizerDSP {
     static let frequencies: [Double] = [60, 150, 400, 1000, 2400, 15000]
     static let labels: [String] = ["60", "150", "400", "1k", "2.4k", "15k"]
 
-    // Subtle ZS Quality clarity curve (+0.6 dB sub, +0.8 dB presence, +1.2 dB air)
-    static let zsClarityOffsetsDb: [Double] = [0.6, 0.0, -0.2, 0.0, 0.8, 1.2]
 
     static func lowShelf(freq: Double, gainDb: Double, sampleRate: Double) -> BiquadCoeffs {
         guard abs(gainDb) >= 0.05, sampleRate > 0 else { return .identity }
@@ -190,12 +224,15 @@ enum ZSEqualizerDSP {
         )
     }
 
-    static func mergedBands(bandsDb: [Double], zsEnhancement: Bool) -> [Double] {
-        (0..<6).map { i in
-            let user = i < bandsDb.count ? bandsDb[i] : 0.0
-            let clarity = zsEnhancement ? zsClarityOffsetsDb[i] : 0.0
-            return user + clarity
-        }
+    /// ZS Quality profile filters, applied after the user EQ: 70 Hz low shelf, 300 Hz and 3.2 kHz peaks, 11 kHz high shelf.
+    static func zsCurve(gainsDb: [Double], sampleRate: Double) -> [BiquadCoeffs] {
+        func g(_ i: Int) -> Double { i < gainsDb.count ? gainsDb[i] : 0.0 }
+        return [
+            lowShelf(freq: 70, gainDb: g(0), sampleRate: sampleRate),
+            peaking(freq: 300, q: 1.0, gainDb: g(1), sampleRate: sampleRate),
+            peaking(freq: 3200, q: 1.0, gainDb: g(2), sampleRate: sampleRate),
+            highShelf(freq: 11000, gainDb: g(3), sampleRate: sampleRate),
+        ]
     }
 
     static func computeAll(bandsDb: [Double], bassBoostDb: Double, sampleRate: Double) -> [BiquadCoeffs] {
@@ -219,6 +256,7 @@ enum ZSEqualizerDSP {
     }
 
     /// LUFS / ReplayGain linear multiplier clamped safely to [-12 dB, +6 dB].
+    /// YouTube's loudnessDb is measured against -14 LUFS, so this gain targets -14 LUFS (static per track: no pumping).
     static func lufsNormalizationGain(loudnessDb: Double?) -> Float {
         guard let loudnessDb, loudnessDb.isFinite else { return 1.0 }
         let clampedDb = max(-12.0, min(6.0, -loudnessDb))

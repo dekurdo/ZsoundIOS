@@ -824,8 +824,22 @@ precondition(abs(limiterTest.process(0.0)) == 0, "Limiter must stay silent on si
 let normBoost = ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: -4.0)
 let normCut = ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: 4.0)
 precondition(normBoost > 1.5 && normCut < 0.7, "LUFS normalization gain direction mismatch")
-let mergedClarity = ZSEqualizerDSP.mergedBands(bandsDb: [0, 0, 0, 0, 0, 0], zsEnhancement: true)
-precondition(mergedClarity[5] > 1.0 && mergedClarity[0] > 0.4, "ZS clarity EQ offsets mismatch")
+let signature = ZSQualityProfile.signature.gainsDb
+precondition(signature[0] >= 1.0 && signature[0] <= 1.5 && signature[1] < 0 && signature[3] >= 0.8, "ZS Signature curve mismatch")
+let naturalCurve = ZSEqualizerDSP.zsCurve(gainsDb: ZSQualityProfile.natural.gainsDb, sampleRate: 48000)
+precondition(naturalCurve.count == 4 && naturalCurve.allSatisfy { $0.b0 == 1 && $0.a1 == 0 && $0.a2 == 0 }, "Natural profile must stay flat")
+// Signal through 6 user bands + 4 ZS filters stays finite and limited.
+var chainState = BiquadChannelState()
+chainState.configureLimiter(sampleRate: 48000)
+let chain = ZSEqualizerDSP.computeAll(bandsDb: [0, 0, 0, 0, 0, 0], bassBoostDb: 0, sampleRate: 48000)
+    + ZSEqualizerDSP.zsCurve(gainsDb: ZSQualityProfile.deepBass.gainsDb, sampleRate: 48000)
+var chainPeak: Float = 0
+for i in 0..<4800 {
+    let y = chainState.process(Float(sin(Double(i) * 2 * Double.pi * 70 / 48000)) * 1.2, coeffs: chain)
+    precondition(y.isFinite, "ZS chain produced a non-finite sample")
+    chainPeak = max(chainPeak, abs(y))
+}
+precondition(chainPeak <= TruePeakLimiterState.ceiling + 0.0001, "ZS chain must stay under -1 dBTP: \(chainPeak)")
 
 // 22. Streaming cache loader: sparse byte ranges, then a real AVURLAsset load (server cuts the first response halfway)
 var receivedBytes = IndexSet(integersIn: 0..<100)

@@ -1869,6 +1869,13 @@ struct TrackActionSheet: View {
                                 .font(.system(size: 13.5))
                                 .foregroundColor(p.textMuted)
                                 .lineLimit(1)
+                            // Real stream format of the track playing now.
+                            if player.current?.id == track.id, let meta = player.streamMeta {
+                                Text(meta.honestBadgeText + (player.isCurrentTrackCached ? " · En cache" : ""))
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(p.accentLight)
+                                    .lineLimit(1)
+                            }
                         }
                         Spacer()
                     }

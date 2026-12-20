@@ -9,6 +9,7 @@ struct AudioDSPConfig: Sendable {
     var bassBoostDb: Double = 0
     var monoAudio: Bool = false
     var zsHiFiEnhancer: Bool = true
+    var zsProfile: ZSQualityProfile = .signature
     var normalizeVolume: Bool = false
     var version: UInt64 = 0
 }
@@ -23,6 +24,9 @@ private final class TapContext {
     var preamp: Float = 1.0
     var stateL = BiquadChannelState()
     var stateR = BiquadChannelState()
+    /// 12 ms fade-in at the start of the item, so the first samples never click.
+    var fadeLength = 1
+    var fadeLeft = 0
 
     init(dsp: LiveAudioDSP, boost: Float) {
         self.dsp = dsp
@@ -58,6 +62,8 @@ private func zsTapPrepare(
     ctx.stateR.reset()
     ctx.stateL.configureLimiter(sampleRate: ctx.sampleRate)
     ctx.stateR.configureLimiter(sampleRate: ctx.sampleRate)
+    ctx.fadeLength = max(1, Int(ctx.sampleRate * 0.012))
+    ctx.fadeLeft = ctx.fadeLength
     ctx.cachedVersion = .max
 }
 
@@ -78,16 +84,25 @@ private func zsTapProcess(
     let cfg = ctx.dsp.snapshot()
     let boost = cfg.normalizeVolume ? ctx.boost : 1.0
     let activeDSP = cfg.eqEnabled || cfg.zsHiFiEnhancer || boost > 1.001
+    // Nothing active: the signal passes through untouched (no fade either, bit-perfect path).
     if !activeDSP && !cfg.monoAudio {
         return
     }
 
+    // Start or resumption of the stream (seek, play after pause): clear filter memory and fade in again.
+    if flagsOut.pointee & MTAudioProcessingTapFlags(kMTAudioProcessingTapFlag_StartOfStream) != 0 {
+        ctx.stateL.reset()
+        ctx.stateR.reset()
+        ctx.fadeLeft = ctx.fadeLength
+    }
+
     if cfg.version != ctx.cachedVersion {
         let baseBands = cfg.eqEnabled ? cfg.bandsDb : [0, 0, 0, 0, 0, 0]
-        let merged = ZSEqualizerDSP.mergedBands(bandsDb: baseBands, zsEnhancement: cfg.zsHiFiEnhancer)
         let bass = cfg.eqEnabled ? cfg.bassBoostDb : 0.0
-        ctx.coeffs = ZSEqualizerDSP.computeAll(bandsDb: merged, bassBoostDb: bass, sampleRate: ctx.sampleRate)
-        ctx.preamp = ZSEqualizerDSP.preampGain(bandsDb: merged, bassBoostDb: bass) * boost
+        let zsGains = cfg.zsHiFiEnhancer ? cfg.zsProfile.gainsDb : [0, 0, 0, 0]
+        ctx.coeffs = ZSEqualizerDSP.computeAll(bandsDb: baseBands, bassBoostDb: bass, sampleRate: ctx.sampleRate)
+            + ZSEqualizerDSP.zsCurve(gainsDb: zsGains, sampleRate: ctx.sampleRate)
+        ctx.preamp = ZSEqualizerDSP.preampGain(bandsDb: baseBands + zsGains, bassBoostDb: bass) * boost
         ctx.cachedVersion = cfg.version
     }
 
@@ -144,6 +159,21 @@ private func zsTapProcess(
             }
         }
     }
+
+    if activeDSP && ctx.fadeLeft > 0 {
+        let start = ctx.fadeLength - ctx.fadeLeft
+        let n = min(frames, ctx.fadeLeft)
+        for buffer in buffers {
+            guard let raw = buffer.mData else { continue }
+            let p = raw.assumingMemoryBound(to: Float.self)
+            let channels = max(1, Int(buffer.mNumberChannels))
+            for i in 0..<n {
+                let gain = Float(start + i + 1) / Float(ctx.fadeLength)
+                for c in 0..<channels { p[i * channels + c] *= gain }
+            }
+        }
+        ctx.fadeLeft -= n
+    }
 }
 
 final class LiveAudioDSP: @unchecked Sendable {
@@ -163,6 +193,14 @@ final class LiveAudioDSP: @unchecked Sendable {
         lock.withLock { cfg in
             guard cfg.zsHiFiEnhancer != enabled else { return }
             cfg.zsHiFiEnhancer = enabled
+            cfg.version &+= 1
+        }
+    }
+
+    func updateZSProfile(_ profile: ZSQualityProfile) {
+        lock.withLock { cfg in
+            guard cfg.zsProfile != profile else { return }
+            cfg.zsProfile = profile
             cfg.version &+= 1
         }
     }
