@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.12",
+          "buildVersion": "20",
+          "date": "2026-12-20",
+          "localizedDescription": "- Moteur ZS Audio Engine : cache disque LRU configurable (1 Go / 2 Go / 5 Go), streaming par plages HTTP Range en une passe, préchargement automatique des titres suivants à 25 %, tolérance hors-ligne avec retry exponentiel silencieux et reprise automatique en qualité maximale.\n- ZS Quality Enhancement (32-bit float) : limiteur true-peak doux, clarté subtile et normalisation LUFS/ReplayGain activable dans Réglages.\n- Lecteur plein écran épuré : pochette grand format (coins 12 pt, scale 0.94/1.0), barre fine blanche 3 pt, vitesse déplacée dans le menu •••, sortie audio non tronquée avec • ZS Quality et aperçu de paroles synchronisées en dessous.\n- Liquid Glass translucide adaptatif : verre fumé neutre + pastille blanche en mode OLED pur, léger tint bleu en mode Zsound Bleu, contenu défilant visible derrière le dock et marges basses harmonisées.\n- Radar des sorties amélioré : jusqu'à 28 artistes suivis/écoutés, dates précises Deezer + iTunes (tri récent) et libellés exacts (Single / Son / EP / Album).\n- iOS 26 minimum : le Liquid Glass natif remplace tous les effets de repli.",
+          "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.12/Zsound.ipa",
+          "size": 3341130,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.0.11.2",
           "buildVersion": "19",
           "date": "2026-12-18",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.6/Zsound.ipa",
           "size": 2125604,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.5",
-          "buildVersion": "5",
-          "date": "2026-12-17",
-          "localizedDescription": "Optimisation visuelle et fluidité 60/120 Hz pixel par pixel, moteur de recommandation local persistant (likes +3, écoutes +2, skips -2, mix 60/40 sans répétition), carrousels d'accueil dynamiques (Reprendre, Mix artistes, Basé sur tes écoutes), mini-lecteur ouvrant uniquement le plein écran (sélecteur multi-artistes dans le plein écran), et Liquid Glass natif iOS 26+.",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.5/Zsound.ipa",
-          "size": 1644191,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.11.2",
-      "versionDate": "2026-12-18",
-      "versionDescription": "- Lecteur plein écran encore plus respirable et épuré : suppression du point vert sur les périphériques audio connectés et du texte supérieur superflu, avec signature bleue Zsound unifiée (progression, favoris, aléatoire, répétition, badge ZS Quality, sortie audio)\n- Liquid Glass nettement plus visible : verre cristallin translucide avec reflets spéculaires et bordures biseautées lumineuses sur la barre d'onglets, le mini-lecteur, les catégories et les pilules de filtres (suppression du voile noir opaque en bas de l'écran)",
-      "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.11.2/Zsound.ipa",
-      "size": 3465639
+      "version": "0.0.12",
+      "versionDate": "2026-12-20",
+      "versionDescription": "- Moteur ZS Audio Engine : cache disque LRU configurable (1 Go / 2 Go / 5 Go), streaming par plages HTTP Range en une passe, préchargement automatique des titres suivants à 25 %, tolérance hors-ligne avec retry exponentiel silencieux et reprise automatique en qualité maximale.\n- ZS Quality Enhancement (32-bit float) : limiteur true-peak doux, clarté subtile et normalisation LUFS/ReplayGain activable dans Réglages.\n- Lecteur plein écran épuré : pochette grand format (coins 12 pt, scale 0.94/1.0), barre fine blanche 3 pt, vitesse déplacée dans le menu •••, sortie audio non tronquée avec • ZS Quality et aperçu de paroles synchronisées en dessous.\n- Liquid Glass translucide adaptatif : verre fumé neutre + pastille blanche en mode OLED pur, léger tint bleu en mode Zsound Bleu, contenu défilant visible derrière le dock et marges basses harmonisées.\n- Radar des sorties amélioré : jusqu'à 28 artistes suivis/écoutés, dates précises Deezer + iTunes (tri récent) et libellés exacts (Single / Son / EP / Album).\n- iOS 26 minimum : le Liquid Glass natif remplace tous les effets de repli.",
+      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.12/Zsound.ipa",
+      "size": 3341130
     }
   ],
   "news": []
