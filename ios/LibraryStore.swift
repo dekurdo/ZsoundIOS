@@ -418,10 +418,6 @@ final class LibraryStore: ObservableObject {
 
     private func onPrefChanged() {
         guard !isBootstrapping else { return }
-        if !suppressChangeHook {
-            lastPrefsChangeAt = Date()
-            UserDefaults.standard.set(lastPrefsChangeAt, forKey: "zs.lastPrefsChangeAt")
-        }
         persistPreferencesSnapshot()
         scheduleSave()
     }
@@ -582,32 +578,6 @@ final class LibraryStore: ObservableObject {
         if let v = snap.zsQualityProfile, let prof = ZSQualityProfile(rawValue: v) { zsQualityProfile = prof }
     }
 
-    // MARK: - Account sync hooks
-
-    /// Called after every local change that is saved, so the account can sync it.
-    var onLocalChange: (() -> Void)?
-    /// Last local change of a setting: settings from the cloud win only when they are newer.
-    private(set) var lastPrefsChangeAt: Date = UserDefaults.standard.object(forKey: "zs.lastPrefsChangeAt") as? Date ?? .distantPast
-    private var suppressChangeHook = false
-
-    /// Merges the cloud library into this one without duplicates (union of likes, playlists, saved, recents).
-    func mergeCloudBackup(_ remote: ZsoundPortableBackup, applyPreferences: Bool) {
-        var b = remote
-        if !applyPreferences { b.preferences = nil }
-        b.playLog = []
-        suppressChangeHook = true
-        defer { suppressChangeHook = false }
-        applyPortableBackup(b, replaceAll: false)
-        func key(_ r: PlayRecord) -> String { "\(r.track.id)|\(Int(r.at.timeIntervalSince1970))" }
-        var seen = Set(playLog.map(key))
-        var merged = playLog
-        for r in remote.playLog where seen.insert(key(r)).inserted {
-            merged.append(r)
-        }
-        playLog = Array(merged.sorted { $0.at < $1.at }.suffix(2000))
-        scheduleSave()
-    }
-
     @discardableResult
     func importPortableBackup(_ data: Data, existingOfflineIds: Set<String> = []) -> (likes: Int, playlists: Int, pendingDownloads: Int)? {
         guard let backup = CloudBackupStore.decodePortableData(data) else { return nil }
@@ -625,7 +595,6 @@ final class LibraryStore: ObservableObject {
 
     private func scheduleSave() {
         guard !loadBlockedOverwrite else { return }
-        if !suppressChangeHook { onLocalChange?() }
         saveWorkItem?.cancel()
         let payload = buildPayload()
         let backup = buildPortableBackup()

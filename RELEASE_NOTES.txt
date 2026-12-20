@@ -1,4 +1,3 @@
-- Compte optionnel : connexion Apple ou Google, synchronisation légère des favoris, playlists, récents et réglages entre appareils (mode invité par défaut).
 - Avatar en haut à droite et menu latéral Liquid Glass : stats d'écoute, récents, fil d'actualités, préférences.
 - Barre d'onglets à 3 onglets centrés (Accueil, Recherche, Bibliothèque) ; Réglages s'ouvrent depuis le menu.
 - ZS Quality : profils Naturel, ZS Signature et Basses profondes, limiteur à −1 dBTP et fondu anti-clic.

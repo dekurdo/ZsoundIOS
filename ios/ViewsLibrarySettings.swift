@@ -381,10 +381,6 @@ struct SettingsView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
 
-                    settingsGroup(title: "Compte & Synchronisation", p: p) {
-                        AccountSettingsRows()
-                    }
-
                     // 1. Apparence (Zsound Bleu vs Noir pur OLED)
                     settingsGroup(title: "Apparence", p: p) {
                         HStack(spacing: 12) {
@@ -1795,31 +1791,20 @@ private struct LibraryDownloadsRow: View {
     }
 }
 
-// MARK: - Profile avatar, Liquid Glass side menu & account settings
+// MARK: - Profile avatar & Liquid Glass side menu
 
 struct ProfileAvatar: View {
     var size: CGFloat = 36
 
     @EnvironmentObject private var theme: ThemeManager
-    @EnvironmentObject private var account: AccountStore
 
     var body: some View {
         let p = theme.palette
         ZStack {
             Circle().fill(p.cardFill)
-            if let s = account.session {
-                if let url = s.avatarURL, !url.isEmpty {
-                    CachedAsyncImage(urlString: url, isCircle: true)
-                } else {
-                    Text(s.initials)
-                        .font(.system(size: size * 0.38, weight: .bold))
-                        .foregroundColor(p.textPrimary)
-                }
-            } else {
-                Image(systemName: "person.fill")
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundColor(p.textMuted)
-            }
+            Image(systemName: "person.fill")
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundColor(p.textMuted)
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
@@ -1830,7 +1815,6 @@ struct ProfileAvatar: View {
 struct ProfileDrawer: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var nav: NavigationCoordinator
-    @EnvironmentObject private var account: AccountStore
     @GestureState private var dragX: CGFloat = 0
 
     var body: some View {
@@ -1867,18 +1851,10 @@ struct ProfileDrawer: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 ProfileAvatar(size: 52)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(account.session?.label ?? "Invité")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(p.textPrimary)
-                        .lineLimit(1)
-                    Button { openSettings() } label: {
-                        Text(account.session == nil ? "Se connecter / Synchroniser" : "Voir le profil")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(p.accentLight)
-                    }
-                    .buttonStyle(.plain)
-                }
+                Text("Mon Zsound")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundColor(p.textPrimary)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 20)
@@ -1934,85 +1910,5 @@ struct ProfileDrawer: View {
     private func openSettings() {
         close()
         nav.selectTab(.settings)
-    }
-}
-
-struct AccountSettingsRows: View {
-    @EnvironmentObject private var theme: ThemeManager
-    @EnvironmentObject private var account: AccountStore
-
-    var body: some View {
-        let p = theme.palette
-        VStack(alignment: .leading, spacing: 12) {
-            if let s = account.session {
-                HStack(spacing: 12) {
-                    ProfileAvatar(size: 42)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.email ?? s.label)
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundColor(p.textPrimary)
-                            .lineLimit(1)
-                        Text(account.lastSyncAt.map { "Dernière synchro : " + $0.formatted(date: .abbreviated, time: .shortened) }
-                             ?? "Pas encore synchronisé")
-                            .font(.system(size: 12.5))
-                            .foregroundColor(p.textMuted)
-                    }
-                    Spacer(minLength: 0)
-                }
-                HStack(spacing: 10) {
-                    Button {
-                        Task { await account.syncNow() }
-                    } label: {
-                        Label(account.isSyncing ? "Synchronisation…" : "Synchroniser maintenant", systemImage: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 14)
-                            .frame(height: 36)
-                            .background(p.accent)
-                            .clipShape(Capsule())
-                    }
-                    .disabled(account.isSyncing)
-                    Button("Se déconnecter") { account.signOut() }
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundColor(p.textMuted)
-                }
-                Text("Se déconnecter garde ta bibliothèque sur cet appareil.")
-                    .font(.system(size: 12))
-                    .foregroundColor(p.textMuted)
-            } else {
-                Text("Optionnel : connecte-toi pour retrouver tes titres likés, playlists et réglages sur iPhone et Android.")
-                    .font(.system(size: 13))
-                    .foregroundColor(p.textSecondary)
-                providerButton("Continuer avec Apple", icon: "apple.logo", provider: .apple, light: true)
-                providerButton("Continuer avec Google", icon: "g.circle.fill", provider: .google, light: false)
-            }
-            if let err = account.lastError {
-                Text(err)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundColor(.orange)
-            }
-        }
-        .padding(14)
-    }
-
-    private func providerButton(_ title: String, icon: String, provider: ZSAuthProvider, light: Bool) -> some View {
-        Button {
-            Haptics.light()
-            account.signIn(with: provider)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-            }
-            .foregroundColor(light ? .black : .white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 46)
-            .background(light ? Color.white : Color.white.opacity(0.10))
-            .clipShape(Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(light ? 0 : 0.22), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
     }
 }

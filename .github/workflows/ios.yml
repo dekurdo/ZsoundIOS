@@ -45,21 +45,6 @@ jobs:
       - name: Install XcodeGen
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
-      - name: Write Supabase config (optional account)
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
-        run: |
-          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
-            echo "Supabase secrets absent: the account stays disabled in this build."
-            exit 0
-          fi
-          python3 - <<'PY'
-          import os, plistlib
-          with open("ios/SupabaseConfig.plist", "wb") as f:
-              plistlib.dump({"SUPABASE_URL": os.environ["SUPABASE_URL"], "SUPABASE_ANON_KEY": os.environ["SUPABASE_ANON_KEY"]}, f)
-          PY
-
       - name: Build the app
         id: build
         env:

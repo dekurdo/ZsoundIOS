@@ -255,8 +255,6 @@ struct ZsoundApp: App {
     @StateObject private var radar: ReleaseRadarStore
     @StateObject private var player: PlayerEngine
     @StateObject private var nav: NavigationCoordinator
-    @StateObject private var account: AccountStore
-    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let tm = ThemeManager()
@@ -272,7 +270,6 @@ struct ZsoundApp: App {
         _radar = StateObject(wrappedValue: rad)
         _player = StateObject(wrappedValue: eng)
         _nav = StateObject(wrappedValue: coord)
-        _account = StateObject(wrappedValue: AccountStore(library: lib, onMerged: { [weak eng] in eng?.syncDSP() }))
     }
 
     var body: some Scene {
@@ -285,7 +282,6 @@ struct ZsoundApp: App {
                 .environmentObject(player)
                 .environmentObject(player.clock)
                 .environmentObject(nav)
-                .environmentObject(account)
                 .tint(theme.palette.accentLight)
                 .preferredColorScheme(.dark)
                 .onAppear {
@@ -301,9 +297,6 @@ struct ZsoundApp: App {
                 }
                 .onChange(of: offline.entries.count) { _ in
                     library.syncDownloadedManifest(offline.tracks)
-                }
-                .onChange(of: scenePhase) { phase in
-                    if phase == .active { account.scheduleSync(delay: .seconds(1)) }
                 }
         }
     }
