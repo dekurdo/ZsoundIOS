@@ -1221,7 +1221,7 @@ struct SearchView: View {
                             .font(.system(size: 15.5, weight: .semibold))
                             .foregroundColor(p.textPrimary)
                             .lineLimit(1)
-                        Text("Titre · \(track.artist)")
+                        Text("Titre · \(track.artistLine)")
                             .font(.system(size: 13))
                             .foregroundColor(p.textMuted)
                             .lineLimit(1)

@@ -708,7 +708,8 @@ final class PlayerEngine: ObservableObject {
                 asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
             }
             let item = AVPlayerItem(asset: asset)
-            item.preferredForwardBufferDuration = 12.0
+            // Weak or metered network: keep a deeper reserve so a drop does not cut the music.
+            item.preferredForwardBufferDuration = (isCellular || isConstrained) ? 30.0 : 12.0
             item.audioTimePitchAlgorithm = .timeDomain
             activeLoudnessDb = resolved.loudnessDb
             isCurrentTrackCached = false
@@ -1153,7 +1154,8 @@ final class PlayerEngine: ObservableObject {
     func removeFromQueue(at idx: Int) {
         guard queue.indices.contains(idx), idx != index else { return }
         if standbyIndex == idx { cancelCrossfade() }
-        queue.remove(at: idx)
+        // Removing a track from the queue counts as a skip for the recommendations.
+        library.recordSkip(track: queue.remove(at: idx))
         if idx < index { index -= 1 }
     }
 
@@ -1466,7 +1468,7 @@ final class PlayerEngine: ObservableObject {
                 topUpRadioIfNeeded()
             }
         }
-        if library.preloadNext, !(isCellular && library.dataSaver), !library.offlineMode, duration > 10, seconds >= duration * 0.25 {
+        if library.preloadNext, !(isCellular && library.dataSaver), !library.offlineMode, duration > 10, seconds >= duration * ((isCellular || isConstrained || downgradedForWeakNetwork) ? 0.10 : 0.25) {
             if rateLimitedUntil == nil || Date() >= rateLimitedUntil! {
                 prefetchNextTrack()
             }
@@ -2244,7 +2246,7 @@ final class PlayerEngine: ObservableObject {
         }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
-            MPMediaItemPropertyArtist: track.artist,
+            MPMediaItemPropertyArtist: track.artistLine,
             MPMediaItemPropertyPlaybackDuration: duration > 0 ? duration : Double(track.seconds),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? library.playbackSpeed : 0.0,
