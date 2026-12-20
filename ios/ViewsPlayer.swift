@@ -472,7 +472,9 @@ struct FullPlayerView: View {
 
             Spacer(minLength: 4)
 
+            // Icons keep their size; only the device name gets truncated.
             playerActions(track: track, palette: p)
+                .fixedSize()
         }
         .padding(.horizontal, 22)
         .padding(.top, 20)
@@ -1132,21 +1134,23 @@ private struct DynamicAudioOutputButton: View {
             Haptics.light()
             pickerController.present()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: device.symbolName)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(device.isExternal ? (palette.isOLED ? .white : palette.accentLight) : .white.opacity(0.72))
-                Text(device.name)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundColor(device.isExternal ? .white : .white.opacity(0.72))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .multilineTextAlignment(.leading)
-                if showZSQuality {
-                    Text("• ZS Quality")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(palette.isOLED ? .white.opacity(0.72) : palette.accentLight)
-                        .fixedSize()
+                // Device name on one line, ZS Quality badge underneath.
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(device.name)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(device.isExternal ? .white : .white.opacity(0.72))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if showZSQuality {
+                        Text("ZS Quality")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(palette.isOLED ? .white.opacity(0.55) : palette.accentLight.opacity(0.85))
+                            .lineLimit(1)
+                    }
                 }
             }
             .contentShape(Rectangle())
