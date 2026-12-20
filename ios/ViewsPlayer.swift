@@ -270,6 +270,11 @@ struct FullPlayerView: View {
 
     private var track: Track? { player.current }
 
+    private var isZSQuality: Bool {
+        guard let meta = player.streamMeta else { return false }
+        return meta.effectiveQuality == .zs || meta.isLossless
+    }
+
     private func actionIcon(_ name: String, active: Bool, palette p: ZSPalette) -> some View {
         let tint: Color = active ? (p.isOLED ? Color.white : p.accentLight) : Color.white.opacity(0.62)
         return Image(systemName: name)
@@ -476,7 +481,7 @@ struct FullPlayerView: View {
                                 DynamicAudioOutputButton(
                                     device: player.outputDevice,
                                     palette: p,
-                                    showZSQuality: (player.streamMeta?.effectiveQuality == .zs || player.streamMeta?.isLossless == true)
+                                    showZSQuality: isZSQuality
                                 )
 
                                 Spacer(minLength: 4)

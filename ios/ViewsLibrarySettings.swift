@@ -348,6 +348,13 @@ struct SettingsView: View {
     private let sourceURLString = "https://raw.githubusercontent.com/dekurdo/ZsoundIOS/main/source.json"
 #endif
 
+    private var eqSummary: String {
+        guard library.eqEnabled else { return "Désactivé" }
+        let title: String = library.eqPreset.title
+        guard library.bassBoostDb > 0 else { return title }
+        return title + String(format: " · Bass +%.1f dB", library.bassBoostDb)
+    }
+
     private var appVersion: String {
         if let display = Bundle.main.infoDictionary?["ZsoundDisplayVersion"] as? String, !display.isEmpty {
             return display
@@ -481,9 +488,7 @@ struct SettingsView: View {
                                     Text("Égaliseur 6 bandes & Bass Boost")
                                         .font(.system(size: 15.5, weight: .medium))
                                         .foregroundColor(p.textPrimary)
-                                    Text(library.eqEnabled
-                                         ? "\(library.eqPreset.title)\(library.bassBoostDb > 0 ? String(format: " · Bass +%.1f dB", library.bassBoostDb) : "")"
-                                         : "Désactivé")
+                                    Text(eqSummary)
                                         .font(.system(size: 12.5))
                                         .foregroundColor(library.eqEnabled ? p.accentLight : p.textMuted)
                                 }
