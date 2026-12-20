@@ -479,7 +479,7 @@ struct FullPlayerView: View {
         .padding(.bottom, 16)
     }
 
-    private func lyricsPreview(_ lyr: LyricsResult, glow: Color) -> some View {
+    private func lyricsPreview(_ lines: [LyricLine], glow: Color) -> some View {
         Button {
             Haptics.light()
             withAnimation(.spring(response: 0.32, dampingFraction: 0.85)) {
@@ -496,7 +496,7 @@ struct FullPlayerView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.white.opacity(0.7))
                 }
-                ForEach(Array(lyr.lines.prefix(5).enumerated()), id: \.offset) { _, line in
+                ForEach(Array(lines.prefix(5))) { line in
                     Text(line.text)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white.opacity(0.88))
@@ -574,8 +574,8 @@ struct FullPlayerView: View {
                     playerColumn(track: track, artSide: artSide, palette: p)
                         .frame(minHeight: size.height)
 
-                    if let lyr = lyrics, !lyr.lines.isEmpty, !showLyrics {
-                        lyricsPreview(lyr, glow: glow)
+                    if let lines = lyrics?.synced, !lines.isEmpty, !showLyrics {
+                        lyricsPreview(lines, glow: glow)
                     }
                 }
                 .frame(width: size.width, height: size.height)
