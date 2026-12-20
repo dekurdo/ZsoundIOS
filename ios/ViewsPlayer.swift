@@ -276,7 +276,8 @@ struct FullPlayerView: View {
     }
 
     private func actionIcon(_ name: String, active: Bool, palette p: ZSPalette) -> some View {
-        let tint: Color = active ? (p.isOLED ? Color.white : p.accentLight) : Color.white.opacity(0.62)
+        // White at rest, signature blue only while active.
+        let tint: Color = active ? p.accentLight : Color.white.opacity(0.62)
         return Image(systemName: name)
             .font(.system(size: 18, weight: .medium))
             .foregroundColor(tint)
@@ -286,6 +287,7 @@ struct FullPlayerView: View {
     @ViewBuilder
     private func playerActions(track: Track, palette p: ZSPalette) -> some View {
         let sleepActive = player.sleepTimerEnd != nil || player.sleepAtEndOfTrack
+        let queueOpen: Bool = { if case .queue? = nav.activeSheet { return true } else { return false } }()
 
         Button {
             Haptics.light()
@@ -321,7 +323,7 @@ struct FullPlayerView: View {
             Haptics.light()
             nav.activeSheet = .queue
         } label: {
-            actionIcon("list.bullet", active: false, palette: p)
+            actionIcon("list.bullet", active: queueOpen, palette: p)
         }
         .accessibilityLabel("File d'attente")
     }
@@ -393,8 +395,7 @@ struct FullPlayerView: View {
 
     private func titleRow(track: Track, palette p: ZSPalette) -> some View {
         let isLiked: Bool = library.isLiked(track.id)
-        let activeTint: Color = p.isOLED ? Color.white : p.accentLight
-        let likeTint: Color = isLiked ? activeTint : Color.white.opacity(0.86)
+        let likeTint: Color = isLiked ? p.accentLight : Color.white.opacity(0.86)
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 MarqueeText(
@@ -1073,12 +1074,13 @@ private struct SeekBar: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(height: isDragging ? 5 : 3)
 
+                // Zsound signature blue: played part and thumb.
                 Capsule()
-                    .fill(Color.white)
+                    .fill(p.accentLight)
                     .frame(width: width * clamped, height: isDragging ? 5 : 3)
 
                 Circle()
-                    .fill(Color.white)
+                    .fill(p.accentLight)
                     .frame(width: thumb, height: thumb)
                     .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
                     .offset(x: (width - thumb) * clamped)
@@ -1137,7 +1139,7 @@ private struct DynamicAudioOutputButton: View {
             HStack(spacing: 8) {
                 Image(systemName: device.symbolName)
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundColor(device.isExternal ? (palette.isOLED ? .white : palette.accentLight) : .white.opacity(0.72))
+                    .foregroundColor(device.isExternal ? .white : .white.opacity(0.72))
                 // Device name on one line, ZS Quality badge underneath.
                 VStack(alignment: .leading, spacing: 1) {
                     Text(device.name)
@@ -1148,7 +1150,7 @@ private struct DynamicAudioOutputButton: View {
                     if showZSQuality {
                         Text("ZS Quality")
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundColor(palette.isOLED ? .white.opacity(0.55) : palette.accentLight.opacity(0.85))
+                            .foregroundColor(palette.accentLight)
                             .lineLimit(1)
                     }
                 }
