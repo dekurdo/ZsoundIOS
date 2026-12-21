@@ -1,5 +1,5 @@
 # Builds Zsound.ipa (AltStore / SideStore) and optional OTA Ad-Hoc IPA (Zsound-ota.ipa + ota/manifest.plist)
-# with Xcode 27 / iOS 27 SDK (native Liquid Glass), publishes a GitHub Release, and updates source.json.
+# with Xcode 26+ / iOS 26+ SDK (native Liquid Glass), publishes a GitHub Release, and updates source.json.
 name: iOS app
 on:
   push:
@@ -15,21 +15,21 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: xcode-27
+    runs-on: macos-26-intel # GitHub often has no free ARM Mac (runner-images issue 15291); Intel ones are spared
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Verify iOS 27 SDK
+      - name: Verify iOS SDK
         run: |
           xcodebuild -version
           SDK_LINE="$(xcodebuild -showsdks | grep -E 'iphoneos[0-9]+' | head -n 1 || true)"
           echo "SDK actif : $SDK_LINE"
           xcodebuild -showsdks | grep iphoneos
           SDK_MAJOR="$(echo "$SDK_LINE" | sed -n 's/.*iphoneos\([0-9][0-9]*\).*/\1/p')"
-          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 27 ]; then
-            echo "::error::Le SDK actif ($SDK_LINE) est inférieur à iOS 27. Xcode 27 est requis."
+          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 26 ]; then
+            echo "::error::Le SDK actif ($SDK_LINE) est inférieur à iOS 26. Xcode 26 est requis."
             exit 1
           fi
 
@@ -152,8 +152,8 @@ jobs:
 
           echo "=== Mach-O SDK verification ==="
           vtool -show-build Payload/Zsound.app/Zsound
-          if ! vtool -show-build Payload/Zsound.app/Zsound | grep -Eq "sdk 27\."; then
-            echo "::error::Le binaire Zsound n'a pas été compilé avec le SDK iOS 27."
+          if ! vtool -show-build Payload/Zsound.app/Zsound | grep -Eq "sdk (26|27)\."; then
+            echo "::error::Le binaire Zsound n'a pas été compilé avec le SDK iOS 26 ou 27."
             exit 1
           fi
 

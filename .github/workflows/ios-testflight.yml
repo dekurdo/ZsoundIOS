@@ -14,19 +14,19 @@ on:
 
 jobs:
   testflight:
-    runs-on: xcode-27
+    runs-on: macos-26-intel # GitHub often has no free ARM Mac (runner-images issue 15291); Intel ones are spared
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify iOS 27 SDK
+      - name: Verify iOS SDK
         run: |
           xcodebuild -version
           SDK_LINE="$(xcodebuild -showsdks | grep -E 'iphoneos[0-9]+' | head -n 1 || true)"
           echo "SDK actif : $SDK_LINE"
           xcodebuild -showsdks | grep iphoneos
           SDK_MAJOR="$(echo "$SDK_LINE" | sed -n 's/.*iphoneos\([0-9][0-9]*\).*/\1/p')"
-          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 27 ]; then
-            echo "::error::Le SDK actif ($SDK_LINE) est inférieur à iOS 27. Xcode 27 est requis."
+          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 26 ]; then
+            echo "::error::Le SDK actif ($SDK_LINE) est inférieur à iOS 26. Xcode 26 est requis."
             exit 1
           fi
 
