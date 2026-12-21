@@ -1,4 +1,6 @@
 - Enchaînement sans coupure entre les titres (fondu enchaîné à 0).
 - Démarrage plus rapide : le titre suivant est préchargé, et la version officielle de chaque clip est mémorisée sur l'appareil.
 - Fin de morceau plus précise : le silence en fin de piste est passé, et le compteur arrive à 0:00.
+- Vrais titres, artistes et pochettes carrées officielles à la place de ceux des clips dans le lecteur.
+- Versions slowed, sped up, nightcore et karaoké retirées de la recherche, sauf si tu les demandes.
 - Corrigé : attente inutile au lancement d'un clip, durée erronée ou son mélangé après une lecture depuis le cache.
