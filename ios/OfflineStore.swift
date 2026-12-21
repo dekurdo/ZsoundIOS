@@ -232,7 +232,10 @@ final class OfflineStore: ObservableObject {
 
         do {
             var streamTid = tid
-            if AudioVersionFilter.isExplicitClip(track),
+            // Same official song as playback: YouTube Music's Titre / Vidéo pairing first.
+            if let song = await YouTube.officialSongId(for: tid) {
+                streamTid = song
+            } else if AudioVersionFilter.isExplicitClip(track),
                let studio = await YouTube.findStudioVersion(for: track) {
                 streamTid = studio.id
             }

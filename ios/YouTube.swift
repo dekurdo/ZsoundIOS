@@ -23,6 +23,7 @@ actor ResponseCache {
     private var searches: [String: (value: SearchResults, exp: Date)] = [:]
     private var newReleasesCache: (value: [CollectionItem], exp: Date)?
     private var studioUpgradeCache: [String: (track: Track?, exp: Date)] = [:]
+    private var officialSongCache: [String: (id: String?, exp: Date)] = [:]
 
     private struct DiskArtistEnvelope: Codable {
         let savedAt: Date
@@ -139,6 +140,15 @@ actor ResponseCache {
         studioUpgradeCache[id] = (track, Date().addingTimeInterval(1800))
     }
 
+    func getOfficialSong(_ id: String) -> (found: Bool, id: String?) {
+        guard let hit = officialSongCache[id], hit.exp > Date() else { return (false, nil) }
+        return (true, hit.id)
+    }
+    func setOfficialSong(_ id: String, _ official: String?) {
+        if officialSongCache.count > 400 { officialSongCache.removeAll(keepingCapacity: true) }
+        officialSongCache[id] = (official, Date().addingTimeInterval(official == nil ? 600 : 6 * 3600))
+    }
+
     func clearAll() {
         homeCache = nil
         moodsCache = nil
@@ -149,6 +159,7 @@ actor ResponseCache {
         radios.removeAll()
         searches.removeAll()
         studioUpgradeCache.removeAll()
+        officialSongCache.removeAll()
         if let dir = Self.artistCacheDir {
             try? FileManager.default.removeItem(at: dir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -619,18 +630,11 @@ enum YouTube {
             "Origin": "https://music.youtube.com",
             "User-Agent": webUserAgent,
         ]) as? [String: Any]
-        let contents = json?["contents"] as? [String: Any]
-        let single = contents?["singleColumnMusicWatchNextResultsRenderer"] as? [String: Any]
-        let tabbed = single?["tabbedRenderer"] as? [String: Any]
-        let watchNext = tabbed?["watchNextTabbedResultsRenderer"] as? [String: Any]
-        let tabs = (watchNext?["tabs"] as? [[String: Any]]) ?? []
-        let tabContent = (tabs.first?["tabRenderer"] as? [String: Any])?["content"] as? [String: Any]
-        let queue = tabContent?["musicQueueRenderer"] as? [String: Any]
-        let panel = (queue?["content"] as? [String: Any])?["playlistPanelRenderer"] as? [String: Any]
-        let items = (panel?["contents"] as? [[String: Any]]) ?? []
+        let items = panelItems(json)
         let keepSeed = listId.hasPrefix("RDEM")
+        // Rows paired Titre / Vidéo by YouTube Music give their official song, like the YouTube Music app.
         let rawOut = items
-            .compactMap { parsePanelItem($0["playlistPanelVideoRenderer"] as? [String: Any]) }
+            .compactMap { parsePanelItem(officialRow(panelRows($0))) }
             .filter { keepSeed || $0.id != videoId }
         let out = AudioVersionFilter.deduplicateTracks(rawOut, preserveOrder: true)
         if !out.isEmpty { await responseCache.setRadio(cacheKey, out) }
@@ -1004,6 +1008,69 @@ enum YouTube {
             return we
         }
         return nil
+    }
+
+    // MARK: - Official song ("Titre"), as YouTube Music pairs it with the clip ("Vidéo")
+
+    static func panelItems(_ json: [String: Any]?) -> [[String: Any]] {
+        let contents = json?["contents"] as? [String: Any]
+        let single = contents?["singleColumnMusicWatchNextResultsRenderer"] as? [String: Any]
+        let tabbed = single?["tabbedRenderer"] as? [String: Any]
+        let watchNext = tabbed?["watchNextTabbedResultsRenderer"] as? [String: Any]
+        let tabs = (watchNext?["tabs"] as? [[String: Any]]) ?? []
+        let tabContent = (tabs.first?["tabRenderer"] as? [String: Any])?["content"] as? [String: Any]
+        let queue = tabContent?["musicQueueRenderer"] as? [String: Any]
+        let panel = (queue?["content"] as? [String: Any])?["playlistPanelRenderer"] as? [String: Any]
+        return (panel?["contents"] as? [[String: Any]]) ?? []
+    }
+
+    /// Every version of one queue row: a plain row, or the song and its clip when YouTube Music pairs them.
+    static func panelRows(_ item: [String: Any]) -> [[String: Any]] {
+        if let plain = item["playlistPanelVideoRenderer"] as? [String: Any] { return [plain] }
+        guard let wrapper = item["playlistPanelVideoWrapperRenderer"] as? [String: Any] else { return [] }
+        let primary = (wrapper["primaryRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any]
+        let counterparts = ((wrapper["counterpart"] as? [[String: Any]]) ?? []).compactMap {
+            ($0["counterpartRenderer"] as? [String: Any])?["playlistPanelVideoRenderer"] as? [String: Any]
+        }
+        return [primary].compactMap { $0 } + counterparts
+    }
+
+    /// The official song (MUSIC_VIDEO_TYPE_ATV) among the versions of a row, else its first version.
+    static func officialRow(_ rows: [[String: Any]]) -> [String: Any]? {
+        rows.first { isOfficialSongRow($0) } ?? rows.first
+    }
+
+    static func isOfficialSongRow(_ row: [String: Any]) -> Bool {
+        musicVideoType((row["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any]) == "MUSIC_VIDEO_TYPE_ATV"
+    }
+
+    /// Official song id for [seedId] in a `next` response: the seed itself when it is the song, its paired song
+    /// when it is a clip, nil when YouTube Music has no official song for it.
+    static func officialSongId(inNext json: [String: Any]?, seedId: String) -> String? {
+        for item in panelItems(json) {
+            let rows = panelRows(item)
+            guard rows.contains(where: { $0["videoId"] as? String == seedId }) else { continue }
+            return rows.first(where: isOfficialSongRow)?["videoId"] as? String
+        }
+        return nil
+    }
+
+    /// The official song YouTube Music plays for [videoId] (same Titre / Vidéo pairing as its app). Cached.
+    static func officialSongId(for videoId: String) async -> String? {
+        let cached = await responseCache.getOfficialSong(videoId)
+        if cached.found { return cached.id }
+        let body: [String: Any] = [
+            "context": ["client": webClient],
+            "videoId": videoId,
+            "isAudioOnly": true,
+        ]
+        guard let json = try? await post("\(musicBase)next", body, [
+            "Origin": "https://music.youtube.com",
+            "User-Agent": webUserAgent,
+        ]) as? [String: Any] else { return nil }
+        let official = officialSongId(inNext: json, seedId: videoId)
+        await responseCache.setOfficialSong(videoId, official)
+        return official
     }
 
     private static func musicVideoType(_ watch: [String: Any]?) -> String? {

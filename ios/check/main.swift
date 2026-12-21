@@ -881,6 +881,23 @@ precondition(ZSTrackDuration.resolve(trackSeconds: 164, streamDuration: 165.2, a
 precondition(ZSTrackDuration.needsOfficialAudio(trackSeconds: 164, streamDuration: 237), "silent tail needs official audio")
 precondition(!ZSTrackDuration.needsOfficialAudio(trackSeconds: 164, streamDuration: 166), "same recording")
 precondition(!ZSTrackDuration.needsOfficialAudio(trackSeconds: 0, streamDuration: 237), "no catalog length")
+// YouTube Music pairs a clip with its official song: the clip id resolves to the song (ATV) id.
+func panelRow(_ id: String, _ type: String) -> [String: Any] {
+    ["videoId": id, "navigationEndpoint": ["watchEndpoint": ["watchEndpointMusicSupportedConfigs": ["watchEndpointMusicConfig": ["musicVideoType": type]]]]]
+}
+func nextJSON(_ items: [[String: Any]]) -> [String: Any] {
+    ["contents": ["singleColumnMusicWatchNextResultsRenderer": ["tabbedRenderer": ["watchNextTabbedResultsRenderer": ["tabs": [
+        ["tabRenderer": ["content": ["musicQueueRenderer": ["content": ["playlistPanelRenderer": ["contents": items]]]]]]
+    ]]]]]]
+}
+let paired = nextJSON([["playlistPanelVideoWrapperRenderer": [
+    "primaryRenderer": ["playlistPanelVideoRenderer": panelRow("clip1", "MUSIC_VIDEO_TYPE_OMV")],
+    "counterpart": [["counterpartRenderer": ["playlistPanelVideoRenderer": panelRow("song1", "MUSIC_VIDEO_TYPE_ATV")]]],
+]]])
+precondition(YouTube.officialSongId(inNext: paired, seedId: "clip1") == "song1", "clip resolves to its song")
+precondition(YouTube.officialSongId(inNext: paired, seedId: "song1") == "song1", "song stays itself")
+let lone = nextJSON([["playlistPanelVideoRenderer": panelRow("ugc1", "MUSIC_VIDEO_TYPE_UGC")]])
+precondition(YouTube.officialSongId(inNext: lone, seedId: "ugc1") == nil, "no official song")
 print("queue and duration checks ok")
 
 print("all iOS core checks ok")

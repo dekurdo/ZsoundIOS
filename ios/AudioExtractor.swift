@@ -205,17 +205,28 @@ actor ZsoundAudioExtractor {
             return (hit, upgradedVideoIds[track.id] != nil)
         }
         var targetId = track.id
+        var confirmedSong = false
         if let mapped = upgradedVideoIds[track.id] {
             targetId = mapped
-        } else if AudioVersionFilter.isExplicitClip(track),
-                  let official = await upgradeToOfficialAudio(for: track) {
-            targetId = official.id
-            upgradedVideoIds[track.id] = targetId
+        } else {
+            // YouTube Music's own Titre / Vidéo pairing: the official song, exactly as its app plays it.
+            switch await YouTube.officialSongId(for: track.id) {
+            case .some(let song) where song != track.id:
+                targetId = song
+                upgradedVideoIds[track.id] = song
+            case .some:
+                confirmedSong = true
+            case .none:
+                if AudioVersionFilter.isExplicitClip(track), let official = await upgradeToOfficialAudio(for: track) {
+                    targetId = official.id
+                    upgradedVideoIds[track.id] = targetId
+                }
+            }
         }
 
         var stream = try await resolve(videoId: targetId, bypassCache: bypassCache)
-        // Longer than the song itself (clip or upload with extra minutes): play the official audio instead.
-        if targetId == track.id,
+        // No pairing known and longer than the song itself: look for the official audio of the same length.
+        if targetId == track.id, !confirmedSong,
            ZSTrackDuration.needsOfficialAudio(trackSeconds: track.seconds, streamDuration: stream.durationSeconds),
            let official = await YouTube.findStudioVersion(for: track, matchingLength: true),
            let officialStream = try? await resolve(videoId: official.id, bypassCache: bypassCache) {
