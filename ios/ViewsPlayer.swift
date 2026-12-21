@@ -1196,14 +1196,31 @@ struct QueueSheetView: View {
 
     var body: some View {
         let p = theme.palette
-        let upcoming = player.queue.indices.contains(player.index + 1)
-            ? Array(player.queue[(player.index + 1)...])
-            : []
+        let split = player.upcomingSplit
 
-        ZStack {
-            p.surface.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+        List {
+            Section {
+                if let cur = player.current {
+                    HStack(spacing: 12) {
+                        CachedAsyncImage(urlString: sizedThumb(cur.thumbnail, px: 120), cornerRadius: 7)
+                            .frame(width: 48, height: 48)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(cur.title)
+                                .font(.system(size: 15.5, weight: .semibold))
+                                .foregroundColor(p.accentLight)
+                                .lineLimit(1)
+                            Text(cur.artistLine)
+                                .font(.system(size: 13))
+                                .foregroundColor(p.textMuted)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        AnimatedEqualizer(isPlaying: player.isPlaying)
+                    }
+                    .queueRowStyle()
+                }
+            } header: {
+                VStack(alignment: .leading, spacing: 14) {
                     HStack {
                         Text("File d'attente")
                             .font(.system(size: 20, weight: .bold))
@@ -1217,126 +1234,134 @@ struct QueueSheetView: View {
                                 .background(p.accent.opacity(0.18))
                                 .clipShape(Capsule())
                         }
-                        Spacer()
-                        if !upcoming.isEmpty {
-                            Button("Vider") {
-                                player.clearUpcomingQueue()
-                            }
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(Color.red.opacity(0.9))
-                        }
                     }
-                    .padding(.horizontal, 20)
                     .padding(.top, 18)
-
-                    if let cur = player.current {
-                        Text("En cours")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(p.textMuted)
-                            .padding(.horizontal, 20)
-
-                        HStack(spacing: 12) {
-                            CachedAsyncImage(urlString: sizedThumb(cur.thumbnail, px: 120), cornerRadius: 7)
-                                .frame(width: 48, height: 48)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(cur.title)
-                                    .font(.system(size: 15.5, weight: .semibold))
-                                    .foregroundColor(p.accentLight)
-                                    .lineLimit(1)
-                                Text(cur.artistLine)
-                                    .font(.system(size: 13))
-                                    .foregroundColor(p.textMuted)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            AnimatedEqualizer(isPlaying: player.isPlaying)
-                        }
-                        .padding(.horizontal, 20)
-                    }
-
-                    Text("À suivre" + (player.source?.title != nil ? " · \(player.source!.title)" : ""))
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(p.textMuted)
-                        .padding(.horizontal, 20)
-                        .padding(.top, 6)
-
-                    if upcoming.isEmpty && player.isBuildingMix {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(p.accentLight)
-                            Text("L'algorithme ZS prépare la suite…")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(p.accentLight)
-                        }
-                        .padding(.horizontal, 20)
-                    } else if upcoming.isEmpty {
-                        Text("Rien à suivre.")
-                            .font(.system(size: 14))
-                            .foregroundColor(p.textMuted)
-                            .padding(.horizontal, 20)
-                    } else {
-                        ForEach(Array(upcoming.enumerated()), id: \.offset) { offset, track in
-                            let qIndex = player.index + 1 + offset
-                            HStack(spacing: 12) {
-                                Button {
-                                    player.playAt(qIndex)
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
-                                            .frame(width: 46, height: 46)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(track.title)
-                                                .font(.system(size: 15, weight: .medium))
-                                                .foregroundColor(p.textPrimary)
-                                                .lineLimit(1)
-                                            Text(track.artistLine)
-                                                .font(.system(size: 12.5))
-                                                .foregroundColor(p.textMuted)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-
-                                if offset > 0 {
-                                    Button {
-                                        player.moveQueueItemToNext(from: qIndex)
-                                    } label: {
-                                        Image(systemName: "arrow.up.to.line")
-                                            .font(.system(size: 13.5, weight: .semibold))
-                                            .foregroundColor(p.accentLight)
-                                            .frame(width: 34, height: 34)
-                                    }
-                                    .accessibilityLabel("Lire juste après")
-                                }
-
-                                Button {
-                                    player.removeFromQueue(at: qIndex)
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundColor(p.textMuted)
-                                        .frame(width: 36, height: 36)
-                                }
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 3)
-                        }
-                    }
-
-                    if library.autoplay {
-                        Label("Lecture auto : une radio continuera après le dernier titre.", systemImage: "sparkles")
-                            .font(.system(size: 13))
-                            .foregroundColor(p.accentLight)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 8)
+                    if player.current != nil {
+                        sectionTitle("En cours de lecture", p: p)
                     }
                 }
-                .padding(.bottom, 32)
+            }
+
+            if !split.manual.isEmpty {
+                Section {
+                    ForEach(Array(split.manual.enumerated()), id: \.offset) { offset, track in
+                        upcomingRow(track, qIndex: player.index + 1 + offset, p: p)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    player.removeUpcoming(manual: true, at: offset)
+                                } label: {
+                                    Label("Retirer", systemImage: "trash")
+                                }
+                            }
+                    }
+                    .onMove { player.moveUpcoming(manual: true, from: $0, to: $1) }
+                } header: {
+                    sectionTitle("File d'attente", p: p)
+                }
+            }
+
+            Section {
+                if split.next.isEmpty && player.isBuildingMix {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(p.accentLight)
+                        Text("L'algorithme ZS prépare la suite…")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(p.accentLight)
+                    }
+                    .queueRowStyle()
+                } else if split.next.isEmpty {
+                    Text("Rien à suivre.")
+                        .font(.system(size: 14))
+                        .foregroundColor(p.textMuted)
+                        .queueRowStyle()
+                } else {
+                    ForEach(Array(split.next.enumerated()), id: \.offset) { offset, track in
+                        upcomingRow(track, qIndex: player.index + 1 + split.manual.count + offset, p: p)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    player.removeUpcoming(manual: false, at: offset)
+                                } label: {
+                                    Label("Retirer", systemImage: "trash")
+                                }
+                            }
+                    }
+                    .onMove { player.moveUpcoming(manual: false, from: $0, to: $1) }
+                }
+
+                if library.autoplay {
+                    Label("Lecture auto : une radio continuera après le dernier titre.", systemImage: "sparkles")
+                        .font(.system(size: 13))
+                        .foregroundColor(p.accentLight)
+                        .padding(.top, 8)
+                        .queueRowStyle()
+                }
+            } header: {
+                HStack {
+                    sectionTitle("À suivre" + (player.source?.title != nil ? " · \(player.source!.title)" : ""), p: p)
+                    Spacer()
+                    if !split.manual.isEmpty || !split.next.isEmpty {
+                        Button("Tout effacer") { player.clearUpcomingQueue() }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(p.textMuted)
+                            .buttonStyle(.plain)
+                    }
+                }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(p.surface.ignoresSafeArea())
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private func sectionTitle(_ text: String, p: ZSPalette) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundColor(p.textMuted)
+            .textCase(nil)
+    }
+
+    /// One upcoming track: tap to play it now, drag the handle on the right to reorder, swipe left to remove.
+    private func upcomingRow(_ track: Track, qIndex: Int, p: ZSPalette) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                player.playAt(qIndex)
+            } label: {
+                HStack(spacing: 12) {
+                    CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
+                        .frame(width: 46, height: 46)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(p.textPrimary)
+                            .lineLimit(1)
+                        Text(track.artistLine)
+                            .font(.system(size: 12.5))
+                            .foregroundColor(p.textMuted)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundColor(p.textMuted.opacity(0.7))
+                .frame(width: 30, height: 40)
+                .accessibilityLabel("Déplacer")
+        }
+        .queueRowStyle()
+    }
+}
+
+private extension View {
+    func queueRowStyle() -> some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 14))
     }
 }
 

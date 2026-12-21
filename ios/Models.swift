@@ -1548,3 +1548,38 @@ func sizedThumb(_ url: String, px: Int) -> String {
     }
     return url
 }
+
+extension Array {
+    /// Same result as SwiftUI's move(fromOffsets:toOffset:), usable without SwiftUI (queue drag & drop).
+    func movingElements(fromOffsets source: IndexSet, toOffset destination: Int) -> [Element] {
+        let moved = source.filter { indices.contains($0) }.map { self[$0] }
+        var rest = enumerated().filter { !source.contains($0.offset) }.map(\.element)
+        let target = destination - source.filter { $0 < destination }.count
+        rest.insert(contentsOf: moved, at: Swift.min(Swift.max(0, target), rest.count))
+        return rest
+    }
+}
+
+enum ZSTrackDuration {
+    /// Playback length of a track. A stream or file notably longer than the catalog length carries a silent
+    /// tail (e.g. a video with minutes of blank after the song): the catalog length wins and playback stops there.
+    static func resolve(trackSeconds: Int, streamDuration: Double?, assetDuration: Double?) -> Double {
+        let validStream = (streamDuration ?? 0).isFinite && (streamDuration ?? 0) > 0 ? streamDuration! : 0
+        let validTrack = trackSeconds > 0 ? Double(trackSeconds) : 0
+        let validAsset = (assetDuration ?? 0).isFinite && (assetDuration ?? 0) > 0 ? assetDuration! : 0
+        if validTrack > 30, Swift.max(validStream, validAsset) > validTrack + silentTailTolerance {
+            return validTrack
+        }
+        let bestKnown = validStream > 0 ? validStream : validTrack
+        if bestKnown > 0 {
+            if validAsset > 0 && abs(validAsset - bestKnown) <= 3.0 {
+                return validAsset
+            }
+            return bestKnown
+        }
+        return validAsset
+    }
+
+    /// Extra seconds of stream past the catalog length tolerated before playback is cut at the real end.
+    static let silentTailTolerance: Double = 4.0
+}

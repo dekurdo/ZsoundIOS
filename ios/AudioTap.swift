@@ -16,6 +16,10 @@ struct AudioDSPConfig: Sendable {
 
 private final class TapContext {
     let dsp: LiveAudioDSP
+    /// Player item this tap belongs to, for the trailing-silence report.
+    let itemKey: ObjectIdentifier
+    /// Consecutive frames below -60 dBFS, so the engine can skip a silent tail.
+    var silentFrames = 0
     /// LUFS boost of this deck's track. Attenuation is applied by AVPlayer.volume, so it never counts twice.
     let boost: Float
     var sampleRate: Double = 44100
@@ -28,8 +32,9 @@ private final class TapContext {
     var fadeLength = 1
     var fadeLeft = 0
 
-    init(dsp: LiveAudioDSP, boost: Float) {
+    init(dsp: LiveAudioDSP, itemKey: ObjectIdentifier, boost: Float) {
         self.dsp = dsp
+        self.itemKey = itemKey
         self.boost = boost
     }
 }
@@ -47,6 +52,8 @@ private func zsTapInit(
 
 private func zsTapFinalize(tap: MTAudioProcessingTap) {
     let ptr = MTAudioProcessingTapGetStorage(tap)
+    let ctx = Unmanaged<TapContext>.fromOpaque(ptr).takeUnretainedValue()
+    ctx.dsp.forgetSilence(ctx.itemKey)
     Unmanaged<TapContext>.fromOpaque(ptr).release()
 }
 
@@ -81,6 +88,25 @@ private func zsTapProcess(
     guard status == noErr, numberFramesOut.pointee > 0 else { return }
 
     let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    let frames = Int(numberFramesOut.pointee)
+    let buffers = UnsafeMutableAudioBufferListPointer(bufferListInOut)
+
+    // Trailing-silence detector (runs on every path, bit-perfect included): any sample above -60 dBFS resets it.
+    if flagsOut.pointee & MTAudioProcessingTapFlags(kMTAudioProcessingTapFlag_StartOfStream) != 0 {
+        ctx.silentFrames = 0
+    }
+    var loud = false
+    scan: for buffer in buffers {
+        guard let raw = buffer.mData else { continue }
+        let samples = raw.assumingMemoryBound(to: Float.self)
+        for i in 0..<(Int(buffer.mDataByteSize) / MemoryLayout<Float>.size) where abs(samples[i]) > 0.001 {
+            loud = true
+            break scan
+        }
+    }
+    ctx.silentFrames = loud ? 0 : ctx.silentFrames + frames
+    ctx.dsp.reportSilence(ctx.itemKey, seconds: Double(ctx.silentFrames) / ctx.sampleRate)
+
     let cfg = ctx.dsp.snapshot()
     let boost = cfg.normalizeVolume ? ctx.boost : 1.0
     let activeDSP = cfg.eqEnabled || cfg.zsHiFiEnhancer || boost > 1.001
@@ -105,9 +131,6 @@ private func zsTapProcess(
         ctx.preamp = ZSEqualizerDSP.preampGain(bandsDb: baseBands + zsGains, bassBoostDb: bass) * boost
         ctx.cachedVersion = cfg.version
     }
-
-    let frames = Int(numberFramesOut.pointee)
-    let buffers = UnsafeMutableAudioBufferListPointer(bufferListInOut)
 
     if buffers.count >= 2,
        let rawL = buffers[0].mData,
@@ -178,6 +201,20 @@ private func zsTapProcess(
 
 final class LiveAudioDSP: @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock(initialState: AudioDSPConfig())
+    private let silence = OSAllocatedUnfairLock(initialState: [ObjectIdentifier: Double]())
+
+    func reportSilence(_ key: ObjectIdentifier, seconds: Double) {
+        silence.withLock { $0[key] = seconds }
+    }
+
+    func forgetSilence(_ key: ObjectIdentifier) {
+        silence.withLock { _ = $0.removeValue(forKey: key) }
+    }
+
+    /// Seconds of continuous silence (below -60 dBFS) the tap of [item] has just played; 0 without a tap.
+    func trailingSilence(for item: AVPlayerItem) -> Double {
+        silence.withLock { $0[ObjectIdentifier(item)] ?? 0 }
+    }
 
     func update(eqEnabled: Bool, bandsDb: [Double], bassBoostDb: Double, monoAudio: Bool) {
         lock.withLock { cfg in
@@ -224,7 +261,7 @@ final class LiveAudioDSP: @unchecked Sendable {
     @MainActor
     func attach(to item: AVPlayerItem, asset: AVURLAsset, loudnessDb: Double?) async {
         guard let track = (try? await asset.loadTracks(withMediaType: .audio))?.first else { return }
-        let context = TapContext(dsp: self, boost: max(1.0, ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: loudnessDb)))
+        let context = TapContext(dsp: self, itemKey: ObjectIdentifier(item), boost: max(1.0, ZSEqualizerDSP.lufsNormalizationGain(loudnessDb: loudnessDb)))
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: Unmanaged.passUnretained(context).toOpaque(),

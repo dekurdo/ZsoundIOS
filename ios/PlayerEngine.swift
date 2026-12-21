@@ -80,8 +80,15 @@ final class PlaybackClock: ObservableObject {
 final class PlayerEngine: ObservableObject {
     let clock = PlaybackClock()
 
-    @Published var queue: [Track] = []
-    @Published var index: Int = -1
+    @Published var queue: [Track] = [] {
+        // Tracks added by hand always play before the rest of the playlist or radio.
+        didSet { pinManualQueueFirst() }
+    }
+    @Published var index: Int = -1 {
+        didSet { pruneManualQueue() }
+    }
+    /// Ids of upcoming tracks the user added by hand (Lire ensuite / Ajouter à la file).
+    @Published private(set) var manualQueueIds: Set<String> = []
     @Published var current: Track?
     @Published var source: PlaySource?
     @Published var isPlaying: Bool = false
@@ -966,7 +973,8 @@ final class PlayerEngine: ObservableObject {
                         if finalDur > 0 {
                             self.activeAuthoritativeDuration = finalDur
                             self.duration = finalDur
-                            if let ad = assetSecs, ad.isFinite, ad > finalDur + 4.0 {
+                            let longest = max(assetSecs ?? 0, streamDur ?? 0)
+                            if longest.isFinite, longest > finalDur + ZSTrackDuration.silentTailTolerance {
                                 item.forwardPlaybackEndTime = CMTime(seconds: finalDur + 0.5, preferredTimescale: 1000)
                             }
                             self.updateLockScreen()
@@ -1136,6 +1144,7 @@ final class PlayerEngine: ObservableObject {
             playList([track], startAt: 0, source: PlaySource(title: track.title, kind: .shelf))
             return
         }
+        manualQueueIds.insert(track.id)
         queue.insert(track, at: min(index + 1, queue.count))
         cancelCrossfade()
         triggerProactivePreload()
@@ -1148,8 +1157,68 @@ final class PlayerEngine: ObservableObject {
             playList([track], startAt: 0, source: PlaySource(title: track.title, kind: .shelf))
             return
         }
-        queue.append(track)
+        // After the other tracks added by hand, before the rest of the playlist.
+        let insertAt = min(index + 1 + upcomingSplit.manual.count, queue.count)
+        manualQueueIds.insert(track.id)
+        queue.insert(track, at: insertAt)
+        if insertAt == index + 1 {
+            cancelCrossfade()
+            triggerProactivePreload()
+        }
         showToast("Ajouté à la file d'attente")
+    }
+
+    /// Upcoming tracks split into the ones added by hand (played first) and the rest of the context.
+    var upcomingSplit: (manual: [Track], next: [Track]) {
+        guard queue.indices.contains(index + 1) else { return ([], []) }
+        var manual: [Track] = []
+        var next: [Track] = []
+        var seen = Set<String>()
+        for t in queue[(index + 1)...] {
+            if manualQueueIds.contains(t.id), seen.insert(t.id).inserted {
+                manual.append(t)
+            } else {
+                next.append(t)
+            }
+        }
+        return (manual, next)
+    }
+
+    private func pinManualQueueFirst() {
+        guard !manualQueueIds.isEmpty, queue.indices.contains(index + 1) else { return }
+        let split = upcomingSplit
+        let rebuilt = Array(queue.prefix(index + 1)) + split.manual + split.next
+        if rebuilt.map(\.id) != queue.map(\.id) { queue = rebuilt }
+    }
+
+    private func pruneManualQueue() {
+        guard !manualQueueIds.isEmpty else { return }
+        let upcoming = queue.indices.contains(index + 1) ? Set(queue[(index + 1)...].map(\.id)) : []
+        let kept = manualQueueIds.intersection(upcoming)
+        if kept != manualQueueIds { manualQueueIds = kept }
+    }
+
+    /// Drag & drop inside one section of the queue sheet (manual or "À suivre").
+    func moveUpcoming(manual: Bool, from source: IndexSet, to destination: Int) {
+        var split = upcomingSplit
+        if manual {
+            split.manual = split.manual.movingElements(fromOffsets: source, toOffset: destination)
+        } else {
+            split.next = split.next.movingElements(fromOffsets: source, toOffset: destination)
+        }
+        cancelCrossfade()
+        queue = Array(queue.prefix(index + 1)) + split.manual + split.next
+        triggerProactivePreload()
+        Haptics.selection()
+    }
+
+    /// Removes one row of the queue sheet, by its position in its section.
+    func removeUpcoming(manual: Bool, at offset: Int) {
+        let split = upcomingSplit
+        let qIndex = index + 1 + (manual ? offset : split.manual.count + offset)
+        guard queue.indices.contains(qIndex) else { return }
+        if manual { manualQueueIds.remove(queue[qIndex].id) }
+        removeFromQueue(at: qIndex)
     }
 
     func removeFromQueue(at idx: Int) {
@@ -1163,18 +1232,9 @@ final class PlayerEngine: ObservableObject {
     func clearUpcomingQueue() {
         cancelCrossfade()
         guard index + 1 < queue.count else { return }
+        manualQueueIds = []
         queue = Array(queue.prefix(index + 1))
         showToast("File d'attente vidée")
-    }
-
-    func moveQueueItemToNext(from idx: Int) {
-        let dest = index + 1
-        guard queue.indices.contains(idx), idx > dest else { return }
-        cancelCrossfade()
-        let moved = queue.remove(at: idx)
-        queue.insert(moved, at: dest)
-        Haptics.light()
-        showToast("Placé en suivant")
     }
 
     func startRadio(for track: Track, playlistId: String? = nil, title: String? = nil) async {
@@ -1419,33 +1479,41 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func resolveDuration(trackSeconds: Int, streamDuration: Double?, assetDuration: Double?) -> Double {
-        let validStream = (streamDuration ?? 0).isFinite && (streamDuration ?? 0) > 0 ? streamDuration! : 0
-        let validTrack = trackSeconds > 0 ? Double(trackSeconds) : 0
-        let bestKnown = validStream > 0 ? validStream : validTrack
-        let validAsset = (assetDuration ?? 0).isFinite && (assetDuration ?? 0) > 0 ? assetDuration! : 0
-        if bestKnown > 0 {
-            if validAsset > 0 && abs(validAsset - bestKnown) <= 3.0 {
-                return validAsset
-            }
-            return bestKnown
-        }
-        return validAsset
+        ZSTrackDuration.resolve(trackSeconds: trackSeconds, streamDuration: streamDuration, assetDuration: assetDuration)
+    }
+
+    private weak var silenceEndedItem: AVPlayerItem?
+
+    /// Safety net for a silent tail the duration fix missed: 2.5 s of digital silence in the last 20 % ends the track.
+    private func endOnTrailingSilenceIfNeeded(at seconds: Double) {
+        guard duration > 30, let item = activePlayer.currentItem else { return }
+        if seconds < duration * 0.5 { silenceEndedItem = nil }
+        guard isPlaying, !isCrossfading, seconds >= duration * 0.8, silenceEndedItem !== item,
+              dsp.trailingSilence(for: item) >= 2.5 else { return }
+        silenceEndedItem = item
+        handleTrackEnded()
     }
 
     private func tickTime(_ seconds: Double) {
         guard seconds.isFinite && seconds >= 0 else { return }
-        currentTime = seconds
-        if let itemDur = activePlayer.currentItem?.duration.seconds, itemDur.isFinite, itemDur > 0 {
+        if let item = activePlayer.currentItem, case let itemDur = item.duration.seconds, itemDur.isFinite, itemDur > 0 {
             if let auth = activeAuthoritativeDuration, auth > 0 {
                 if abs(itemDur - auth) <= 2.5 {
                     duration = itemDur
                 } else {
                     duration = auth
+                    // Silent tail after the real end: stop the item there, whichever deck loaded it.
+                    if itemDur > auth + ZSTrackDuration.silentTailTolerance, !item.forwardPlaybackEndTime.isValid {
+                        item.forwardPlaybackEndTime = CMTime(seconds: auth + 0.5, preferredTimescale: 1000)
+                    }
                 }
             } else {
                 duration = itemDur
             }
         }
+        // The bar and the timers never go past the real end.
+        currentTime = duration > 0 ? min(seconds, duration) : seconds
+        endOnTrailingSilenceIfNeeded(at: seconds)
         if isPlaying {
             let whole = Int(seconds)
             if whole != lastSecondCounted {

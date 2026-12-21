@@ -343,6 +343,7 @@ struct TrackRowView: View {
             .accessibilityLabel("Options pour \(track.title)")
         }
         .padding(.trailing, 10)
+        .modifier(SwipeToQueueModifier(tint: p.accent) { player.addToQueue(track) })
         .contextMenu {
             Button {
                 let liked = library.toggleLike(track)
@@ -370,7 +371,7 @@ struct TrackRowView: View {
                 Label("Lire ensuite", systemImage: "text.insert")
             }
             Button { player.addToQueue(track) } label: {
-                Label("Ajouter à la file", systemImage: "text.badge.plus")
+                Label("Ajouter à la file d'attente", systemImage: "text.badge.plus")
             }
             Button { nav.activeSheet = .playlistPicker(track) } label: {
                 Label("Ajouter à une playlist", systemImage: "plus.rectangle.on.rectangle")
@@ -391,6 +392,56 @@ struct TrackRowView: View {
                 }
             }
         }
+    }
+}
+
+/// Swipe a track row to the right to add it to the queue. A horizontal drag is locked in early, so vertical
+/// scrolling is never blocked; only the dragged row moves, the rest of the list stays still.
+private struct SwipeToQueueModifier: ViewModifier {
+    let tint: Color
+    let onQueue: () -> Void
+
+    @State private var offset: CGFloat = 0
+    @State private var horizontal: Bool?
+    private let threshold: CGFloat = 76
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: offset)
+            .background(alignment: .leading) {
+                if offset > 0 {
+                    tint
+                        .frame(width: offset)
+                        .overlay(alignment: .leading) {
+                            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.white)
+                                .scaleEffect(offset >= threshold ? 1.12 : 0.88)
+                                .padding(.leading, 22)
+                                .opacity(min(1, offset / threshold))
+                        }
+                        .animation(.spring(response: 0.22, dampingFraction: 0.7), value: offset >= threshold)
+                }
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 18)
+                    .onChanged { value in
+                        if horizontal == nil {
+                            horizontal = value.translation.width > 0 && abs(value.translation.width) > abs(value.translation.height) * 1.4
+                        }
+                        guard horizontal == true else { return }
+                        let x = max(0, value.translation.width)
+                        // Rubber band past the threshold.
+                        offset = x > threshold ? threshold + (x - threshold) * 0.25 : x
+                    }
+                    .onEnded { _ in
+                        let fire = horizontal == true && offset >= threshold
+                        horizontal = nil
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { offset = 0 }
+                        if fire { onQueue() }
+                    }
+            )
+            .accessibilityAction(named: "Ajouter à la file d'attente", onQueue)
     }
 }
 
