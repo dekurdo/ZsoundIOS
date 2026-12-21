@@ -206,25 +206,35 @@ actor ZsoundAudioExtractor {
         }
         var targetId = track.id
         var confirmedSong = false
+        var prefetched: ResolvedStream?
         if let mapped = upgradedVideoIds[track.id] {
             targetId = mapped
         } else {
-            // YouTube Music's own Titre / Vidéo pairing: the official song, exactly as its app plays it.
+            // No added delay: the track's own stream loads while YouTube Music's Titre / Vidéo pairing is asked.
+            async let direct = try? resolve(videoId: track.id, bypassCache: bypassCache)
             switch await YouTube.officialSongId(for: track.id) {
             case .some(let song) where song != track.id:
                 targetId = song
                 upgradedVideoIds[track.id] = song
             case .some:
                 confirmedSong = true
+                prefetched = await direct
             case .none:
                 if AudioVersionFilter.isExplicitClip(track), let official = await upgradeToOfficialAudio(for: track) {
                     targetId = official.id
                     upgradedVideoIds[track.id] = targetId
+                } else {
+                    prefetched = await direct
                 }
             }
         }
 
-        var stream = try await resolve(videoId: targetId, bypassCache: bypassCache)
+        var stream: ResolvedStream
+        if let prefetched {
+            stream = prefetched
+        } else {
+            stream = try await resolve(videoId: targetId, bypassCache: bypassCache)
+        }
         // No pairing known and longer than the song itself: look for the official audio of the same length.
         if targetId == track.id, !confirmedSong,
            ZSTrackDuration.needsOfficialAudio(trackSeconds: track.seconds, streamDuration: stream.durationSeconds),
