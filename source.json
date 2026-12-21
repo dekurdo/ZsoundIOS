@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.13.2",
+          "buildVersion": "24",
+          "date": "2026-12-21",
+          "localizedDescription": "- Enchaînement sans coupure entre les titres (fondu enchaîné à 0).\n- Démarrage plus rapide : le titre suivant est préchargé, et la version officielle de chaque clip est mémorisée sur l'appareil.\n- Fin de morceau plus précise : le silence en fin de piste est passé, et le compteur arrive à 0:00.\n- Vrais titres, artistes et pochettes carrées officielles à la place de ceux des clips dans le lecteur.\n- Versions slowed, sped up, nightcore et karaoké retirées de la recherche, sauf si tu les demandes.\n- Corrigé : attente inutile au lancement d'un clip, durée erronée ou son mélangé après une lecture depuis le cache.",
+          "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.2/Zsound.ipa",
+          "size": 3538357,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.0.13.1",
           "buildVersion": "23",
           "date": "2026-12-21",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10/Zsound.ipa",
           "size": 3089532,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.9",
-          "buildVersion": "9",
-          "date": "2026-12-17",
-          "localizedDescription": "Zsound v0.0.9 : optimisation complète pixel par pixel (noir pur OLED #000000, typographie #F5F5F7 / #A1A1AA, grille 4/8 pt), contrôles du lecteur redessinés (zones tactiles 48+ pt, rebond spring, décalage directionnel Suivant/Précédent, morphing Play/Pause 0 ms), pochette glissable synchronisée sans flash noir avec titre défilant, et fluidité 60/120 Hz.",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.9/Zsound.ipa",
-          "size": 2725780,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.13.1",
+      "version": "0.0.13.2",
       "versionDate": "2026-12-21",
-      "versionDescription": "- Sons officiels : chaque titre est joué dans sa version « Titre » officielle, comme sur YouTube Music, à sa vraie durée.\n- File d'attente complète : titres ajoutés en priorité, glisser-déposer, balayage pour retirer, bouton Tout effacer.\n- Glisser un titre vers la droite pour l'ajouter à la file d'attente.\n- Plus de minutes de blanc en fin de morceau.\n- Connexion et synchronisation cloud retirées : tout reste sur l'appareil (sauvegarde et export JSON inchangés).",
-      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.1/Zsound.ipa",
-      "size": 3418702
+      "versionDescription": "- Enchaînement sans coupure entre les titres (fondu enchaîné à 0).\n- Démarrage plus rapide : le titre suivant est préchargé, et la version officielle de chaque clip est mémorisée sur l'appareil.\n- Fin de morceau plus précise : le silence en fin de piste est passé, et le compteur arrive à 0:00.\n- Vrais titres, artistes et pochettes carrées officielles à la place de ceux des clips dans le lecteur.\n- Versions slowed, sped up, nightcore et karaoké retirées de la recherche, sauf si tu les demandes.\n- Corrigé : attente inutile au lancement d'un clip, durée erronée ou son mélangé après une lecture depuis le cache.",
+      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.2/Zsound.ipa",
+      "size": 3538357
     }
   ],
   "news": []
