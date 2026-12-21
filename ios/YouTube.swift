@@ -272,8 +272,10 @@ enum YouTube {
         return res
     }
 
-    static func findStudioVersion(for track: Track) async -> Track? {
-        guard AudioVersionFilter.isExplicitClip(track) else { return nil }
+    /// Official audio of [track]. With `matchingLength`, the track is not a known clip but its stream runs longer
+    /// than the song: only a version of the song's own length (±4 s) is accepted.
+    static func findStudioVersion(for track: Track, matchingLength: Bool = false) async -> Track? {
+        guard matchingLength || AudioVersionFilter.isExplicitClip(track) else { return nil }
         let cached = await responseCache.getStudioUpgrade(track.id)
         if cached.found { return cached.track }
 
@@ -293,6 +295,7 @@ enum YouTube {
 
         let best = candidates.first { cand in
             guard cand.id != track.id, !AudioVersionFilter.isExplicitClip(cand) else { return false }
+            if matchingLength, abs(cand.seconds - track.seconds) > Int(ZSTrackDuration.officialLengthTolerance) { return false }
             let candBase = AudioVersionFilter.normalizedBaseKey(title: cand.title, artist: cand.artist)
             if candBase == targetBase { return true }
             let candTitle = AudioVersionFilter.cleanTitle(cand.title).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()

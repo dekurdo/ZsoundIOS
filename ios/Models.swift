@@ -1561,15 +1561,11 @@ extension Array {
 }
 
 enum ZSTrackDuration {
-    /// Playback length of a track. A stream or file notably longer than the catalog length carries a silent
-    /// tail (e.g. a video with minutes of blank after the song): the catalog length wins and playback stops there.
+    /// Playback length of a track: the real length of the stream that plays, never shortened.
     static func resolve(trackSeconds: Int, streamDuration: Double?, assetDuration: Double?) -> Double {
         let validStream = (streamDuration ?? 0).isFinite && (streamDuration ?? 0) > 0 ? streamDuration! : 0
         let validTrack = trackSeconds > 0 ? Double(trackSeconds) : 0
         let validAsset = (assetDuration ?? 0).isFinite && (assetDuration ?? 0) > 0 ? assetDuration! : 0
-        if validTrack > 30, Swift.max(validStream, validAsset) > validTrack + silentTailTolerance {
-            return validTrack
-        }
         let bestKnown = validStream > 0 ? validStream : validTrack
         if bestKnown > 0 {
             if validAsset > 0 && abs(validAsset - bestKnown) <= 3.0 {
@@ -1580,6 +1576,13 @@ enum ZSTrackDuration {
         return validAsset
     }
 
-    /// Extra seconds of stream past the catalog length tolerated before playback is cut at the real end.
-    static let silentTailTolerance: Double = 4.0
+    /// A stream notably longer than the song's catalog length is not the official audio (a clip or an upload
+    /// with extra minutes): the official version is looked up instead, so the song plays at its real length.
+    static func needsOfficialAudio(trackSeconds: Int, streamDuration: Double?) -> Bool {
+        guard trackSeconds > 30, let s = streamDuration, s.isFinite else { return false }
+        return s > Double(trackSeconds) + officialLengthTolerance
+    }
+
+    /// Seconds of difference still considered the same recording.
+    static let officialLengthTolerance: Double = 4.0
 }

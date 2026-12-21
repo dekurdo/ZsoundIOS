@@ -875,11 +875,12 @@ if let raw = ProcessInfo.processInfo.environment["ZS_LOADER_TEST_URL"], let remo
 precondition([0, 1, 2, 3].movingElements(fromOffsets: IndexSet(integer: 0), toOffset: 3) == [1, 2, 0, 3], "move down")
 precondition([0, 1, 2, 3].movingElements(fromOffsets: IndexSet(integer: 3), toOffset: 0) == [3, 0, 1, 2], "move up")
 precondition([0, 1, 2, 3].movingElements(fromOffsets: IndexSet([0, 2]), toOffset: 4) == [1, 3, 0, 2], "move several")
-// Silent tail: a 237 s stream for a 164 s song plays 164 s; small gaps keep the precise stream/file length.
-precondition(ZSTrackDuration.resolve(trackSeconds: 164, streamDuration: 237, assetDuration: nil) == 164, "silent tail stream")
-precondition(ZSTrackDuration.resolve(trackSeconds: 164, streamDuration: 164.6, assetDuration: 237) == 164, "silent tail file")
+// The real length is never shortened; a stream much longer than the catalog length asks for the official audio.
+precondition(ZSTrackDuration.resolve(trackSeconds: 164, streamDuration: 237, assetDuration: nil) == 237, "real stream length")
 precondition(ZSTrackDuration.resolve(trackSeconds: 164, streamDuration: 165.2, assetDuration: 165.4) == 165.4, "close lengths")
-precondition(ZSTrackDuration.resolve(trackSeconds: 0, streamDuration: 237, assetDuration: nil) == 237, "no catalog length")
+precondition(ZSTrackDuration.needsOfficialAudio(trackSeconds: 164, streamDuration: 237), "silent tail needs official audio")
+precondition(!ZSTrackDuration.needsOfficialAudio(trackSeconds: 164, streamDuration: 166), "same recording")
+precondition(!ZSTrackDuration.needsOfficialAudio(trackSeconds: 0, streamDuration: 237), "no catalog length")
 print("queue and duration checks ok")
 
 print("all iOS core checks ok")

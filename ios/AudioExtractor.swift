@@ -213,7 +213,16 @@ actor ZsoundAudioExtractor {
             upgradedVideoIds[track.id] = targetId
         }
 
-        let stream = try await resolve(videoId: targetId, bypassCache: bypassCache)
+        var stream = try await resolve(videoId: targetId, bypassCache: bypassCache)
+        // Longer than the song itself (clip or upload with extra minutes): play the official audio instead.
+        if targetId == track.id,
+           ZSTrackDuration.needsOfficialAudio(trackSeconds: track.seconds, streamDuration: stream.durationSeconds),
+           let official = await YouTube.findStudioVersion(for: track, matchingLength: true),
+           let officialStream = try? await resolve(videoId: official.id, bypassCache: bypassCache) {
+            targetId = official.id
+            upgradedVideoIds[track.id] = targetId
+            stream = officialStream
+        }
         if targetId != track.id {
             insertStream(stream, forKey: track.id)
         }

@@ -973,8 +973,7 @@ final class PlayerEngine: ObservableObject {
                         if finalDur > 0 {
                             self.activeAuthoritativeDuration = finalDur
                             self.duration = finalDur
-                            let longest = max(assetSecs ?? 0, streamDur ?? 0)
-                            if longest.isFinite, longest > finalDur + ZSTrackDuration.silentTailTolerance {
+                            if let ad = assetSecs, ad.isFinite, ad > finalDur + 4.0 {
                                 item.forwardPlaybackEndTime = CMTime(seconds: finalDur + 0.5, preferredTimescale: 1000)
                             }
                             self.updateLockScreen()
@@ -1484,7 +1483,7 @@ final class PlayerEngine: ObservableObject {
 
     private weak var silenceEndedItem: AVPlayerItem?
 
-    /// Safety net for a silent tail the duration fix missed: 2.5 s of digital silence in the last 20 % ends the track.
+    /// Safety net when no official audio was found: 2.5 s of digital silence in the last 20 % moves on to the next track.
     private func endOnTrailingSilenceIfNeeded(at seconds: Double) {
         guard duration > 30, let item = activePlayer.currentItem else { return }
         if seconds < duration * 0.5 { silenceEndedItem = nil }
@@ -1496,16 +1495,12 @@ final class PlayerEngine: ObservableObject {
 
     private func tickTime(_ seconds: Double) {
         guard seconds.isFinite && seconds >= 0 else { return }
-        if let item = activePlayer.currentItem, case let itemDur = item.duration.seconds, itemDur.isFinite, itemDur > 0 {
+        if let itemDur = activePlayer.currentItem?.duration.seconds, itemDur.isFinite, itemDur > 0 {
             if let auth = activeAuthoritativeDuration, auth > 0 {
                 if abs(itemDur - auth) <= 2.5 {
                     duration = itemDur
                 } else {
                     duration = auth
-                    // Silent tail after the real end: stop the item there, whichever deck loaded it.
-                    if itemDur > auth + ZSTrackDuration.silentTailTolerance, !item.forwardPlaybackEndTime.isValid {
-                        item.forwardPlaybackEndTime = CMTime(seconds: auth + 0.5, preferredTimescale: 1000)
-                    }
                 }
             } else {
                 duration = itemDur
