@@ -18,7 +18,7 @@ private final class TapContext {
     let dsp: LiveAudioDSP
     /// Player item this tap belongs to, for the trailing-silence report.
     let itemKey: ObjectIdentifier
-    /// Consecutive frames below -60 dBFS, so the engine can skip a silent tail.
+    /// Consecutive frames below -55 dBFS RMS, so the engine can skip a silent tail.
     var silentFrames = 0
     /// LUFS boost of this deck's track. Attenuation is applied by AVPlayer.volume, so it never counts twice.
     let boost: Float
@@ -28,7 +28,7 @@ private final class TapContext {
     var preamp: Float = 1.0
     var stateL = BiquadChannelState()
     var stateR = BiquadChannelState()
-    /// 12 ms fade-in at the start of the item, so the first samples never click.
+    /// 12 ms fade-in after a seek or a resume, so it never clicks. The start of a track is left untouched (gapless).
     var fadeLength = 1
     var fadeLeft = 0
 
@@ -70,7 +70,7 @@ private func zsTapPrepare(
     ctx.stateL.configureLimiter(sampleRate: ctx.sampleRate)
     ctx.stateR.configureLimiter(sampleRate: ctx.sampleRate)
     ctx.fadeLength = max(1, Int(ctx.sampleRate * 0.012))
-    ctx.fadeLeft = ctx.fadeLength
+    ctx.fadeLeft = 0
     ctx.cachedVersion = .max
 }
 
@@ -84,27 +84,29 @@ private func zsTapProcess(
     numberFramesOut: UnsafeMutablePointer<CMItemCount>,
     flagsOut: UnsafeMutablePointer<MTAudioProcessingTapFlags>
 ) {
-    let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nil, numberFramesOut)
+    var sourceRange = CMTimeRange.invalid
+    let status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, &sourceRange, numberFramesOut)
     guard status == noErr, numberFramesOut.pointee > 0 else { return }
 
     let ctx = Unmanaged<TapContext>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
     let frames = Int(numberFramesOut.pointee)
     let buffers = UnsafeMutableAudioBufferListPointer(bufferListInOut)
 
-    // Trailing-silence detector (runs on every path, bit-perfect included): any sample above -60 dBFS resets it.
+    // Trailing-silence detector (runs on every path, bit-perfect included): a buffer above -55 dBFS RMS resets it.
     if flagsOut.pointee & MTAudioProcessingTapFlags(kMTAudioProcessingTapFlag_StartOfStream) != 0 {
         ctx.silentFrames = 0
     }
-    var loud = false
-    scan: for buffer in buffers {
+    var energy: Float = 0
+    var sampleCount = 0
+    for buffer in buffers {
         guard let raw = buffer.mData else { continue }
         let samples = raw.assumingMemoryBound(to: Float.self)
-        for i in 0..<(Int(buffer.mDataByteSize) / MemoryLayout<Float>.size) where abs(samples[i]) > 0.001 {
-            loud = true
-            break scan
-        }
+        let n = min(frames * Int(buffer.mNumberChannels), Int(buffer.mDataByteSize) / MemoryLayout<Float>.size)
+        for i in 0..<n { energy += samples[i] * samples[i] }
+        sampleCount += n
     }
-    ctx.silentFrames = loud ? 0 : ctx.silentFrames + frames
+    let silent = energy <= Float(sampleCount) * 3.16e-6 // (-55 dBFS)²
+    ctx.silentFrames = silent ? ctx.silentFrames + frames : 0
     ctx.dsp.reportSilence(ctx.itemKey, seconds: Double(ctx.silentFrames) / ctx.sampleRate)
 
     let cfg = ctx.dsp.snapshot()
@@ -119,7 +121,7 @@ private func zsTapProcess(
     if flagsOut.pointee & MTAudioProcessingTapFlags(kMTAudioProcessingTapFlag_StartOfStream) != 0 {
         ctx.stateL.reset()
         ctx.stateR.reset()
-        ctx.fadeLeft = ctx.fadeLength
+        ctx.fadeLeft = sourceRange.start.seconds < 0.05 ? 0 : ctx.fadeLength
     }
 
     if cfg.version != ctx.cachedVersion {
@@ -211,7 +213,7 @@ final class LiveAudioDSP: @unchecked Sendable {
         silence.withLock { _ = $0.removeValue(forKey: key) }
     }
 
-    /// Seconds of continuous silence (below -60 dBFS) the tap of [item] has just played; 0 without a tap.
+    /// Seconds of continuous silence (below -55 dBFS RMS) the tap of [item] has just played; 0 without a tap.
     func trailingSilence(for item: AVPlayerItem) -> Double {
         silence.withLock { $0[ObjectIdentifier(item)] ?? 0 }
     }

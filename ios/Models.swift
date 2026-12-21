@@ -1284,6 +1284,8 @@ struct ResolvedStream: Hashable, Sendable {
     let loudnessDb: Double?
     let expiresAt: Date
     let durationSeconds: Double?
+    /// Video id these bytes come from: a clip and its official song never share a cache file.
+    var videoId = ""
 
     init(
         formats: [AudioFormat],
@@ -1561,19 +1563,28 @@ extension Array {
 }
 
 enum ZSTrackDuration {
-    /// Playback length of a track: the real length of the stream that plays, never shortened.
-    static func resolve(trackSeconds: Int, streamDuration: Double?, assetDuration: Double?) -> Double {
-        let validStream = (streamDuration ?? 0).isFinite && (streamDuration ?? 0) > 0 ? streamDuration! : 0
-        let validTrack = trackSeconds > 0 ? Double(trackSeconds) : 0
-        let validAsset = (assetDuration ?? 0).isFinite && (assetDuration ?? 0) > 0 ? assetDuration! : 0
-        let bestKnown = validStream > 0 ? validStream : validTrack
-        if bestKnown > 0 {
-            if validAsset > 0 && abs(validAsset - bestKnown) <= 3.0 {
-                return validAsset
-            }
-            return bestKnown
+    /// Playback length of a track: the real length of the audio that plays, never shortened.
+    /// A local file has no stream length: its own length decides between the official song and the catalog.
+    static func resolve(trackSeconds: Int, streamDuration: Double?, assetDuration: Double?, officialSeconds: Double = 0) -> Double {
+        func valid(_ d: Double?) -> Double { d.map { $0.isFinite && $0 > 0 ? $0 : 0 } ?? 0 }
+        let stream = valid(streamDuration)
+        let asset = valid(assetDuration)
+        let known = (stream > 0 ? [stream] : [valid(officialSeconds), Double(trackSeconds)]).filter { $0 > 0 }
+        if asset > 0 {
+            if known.contains(where: { abs(asset - $0) <= 3 }) { return asset }
+            // AVFoundation can report twice the real length of a YouTube M4A.
+            if let half = known.first(where: { abs(asset - 2 * $0) <= 6 }) { return half }
         }
-        return validAsset
+        return known.first ?? asset
+    }
+
+    /// True when the silence heard at [position] is the end of the song: from 85 % on, 1.3 s close to the expected
+    /// end, 2.5 s before that so a dramatic pause is never cut.
+    static func endsOnSilence(position: Double, duration: Double, trackSeconds: Int, silence: Double) -> Bool {
+        guard duration > 30 else { return false }
+        let expected = trackSeconds > 30 ? min(duration, Double(trackSeconds)) : duration
+        guard position >= expected * 0.85 else { return false }
+        return silence >= (position >= expected - 15 ? 1.3 : 2.5)
     }
 
     /// A stream notably longer than the song's catalog length is not the official audio (a clip or an upload
@@ -1585,4 +1596,53 @@ enum ZSTrackDuration {
 
     /// Seconds of difference still considered the same recording.
     static let officialLengthTolerance: Double = 4.0
+}
+
+/// Official song ("Titre") that plays for each track, kept on the device: a known clip needs no lookup at all.
+enum ZSOfficialAudio {
+    struct Ref: Codable, Equatable {
+        let id: String
+        let seconds: Double
+    }
+
+    private static let key = "zs.officialAudio"
+    private static let limit = 1500
+    private static let lock = NSLock()
+    private static var refs: [String: Ref] = {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return [:] }
+        return (try? JSONDecoder().decode([String: Ref].self, from: data)) ?? [:]
+    }()
+
+    static func ref(for trackId: String) -> Ref? {
+        lock.lock()
+        defer { lock.unlock() }
+        return refs[trackId]
+    }
+
+    /// Id of the audio that really plays for this track.
+    static func id(for trackId: String) -> String { ref(for: trackId)?.id ?? trackId }
+
+    /// Exact length of the official song when it replaces the track's own audio, else 0.
+    static func replacedSeconds(for trackId: String) -> Double {
+        guard let r = ref(for: trackId), r.id != trackId else { return 0 }
+        return r.seconds
+    }
+
+    static func remember(_ trackId: String, id: String, seconds: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        let value = Ref(id: id, seconds: seconds)
+        guard refs[trackId] != value else { return }
+        // shortcut: drops everything at the cap, switch to LRU if lookups after a purge become noticeable
+        if refs.count >= limit { refs.removeAll() }
+        refs[trackId] = value
+        UserDefaults.standard.set(try? JSONEncoder().encode(refs), forKey: key)
+    }
+
+    static func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        refs.removeAll()
+        UserDefaults.standard.removeObject(forKey: key)
+    }
 }

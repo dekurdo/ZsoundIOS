@@ -1057,6 +1057,7 @@ enum YouTube {
 
     /// The official song YouTube Music plays for [videoId] (same Titre / Vidéo pairing as its app). Cached.
     static func officialSongId(for videoId: String) async -> String? {
+        if let known = ZSOfficialAudio.ref(for: videoId) { return known.id }
         let cached = await responseCache.getOfficialSong(videoId)
         if cached.found { return cached.id }
         let body: [String: Any] = [

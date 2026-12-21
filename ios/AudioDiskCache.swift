@@ -240,6 +240,14 @@ actor ZsoundAudioDiskCache {
         inFlight[trackId] = task
     }
 
+    /// Drops the downloads of tracks that left the queue or are no longer next.
+    func cancelDownloads(except keep: Set<String>) {
+        for (id, task) in inFlight where !keep.contains(id) {
+            task.cancel()
+            inFlight.removeValue(forKey: id)
+        }
+    }
+
     func clearAll() {
         for task in inFlight.values { task.cancel() }
         inFlight.removeAll()

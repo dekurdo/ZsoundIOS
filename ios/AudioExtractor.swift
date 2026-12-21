@@ -45,15 +45,6 @@ actor ZsoundAudioExtractor {
         }
     }
 
-    struct TrackMetadataSnapshot: Sendable {
-        let videoId: String
-        let title: String
-        let artist: String
-        let thumbnail: String
-        let durationSeconds: Double?
-        let savedAt: Date
-    }
-
     private static let clientProfiles: [ClientProfile] = [
         ClientProfile(
             id: "26",
@@ -137,8 +128,7 @@ actor ZsoundAudioExtractor {
 
     private let maxCacheEntries = 200
     private var streamCache: [String: ResolvedStream] = [:]
-    private var metadataCache: [String: TrackMetadataSnapshot] = [:]
-    private var upgradedVideoIds: [String: String] = [:]
+    private var officialLookups: [String: Task<ResolvedStream?, Never>] = [:]
     private var inFlight: [String: Task<ResolvedStream, Error>] = [:]
     private var visitorData: String?
     private var diskCacheLoaded = false
@@ -166,8 +156,7 @@ actor ZsoundAudioExtractor {
 
     func clearCache() {
         streamCache.removeAll(keepingCapacity: false)
-        metadataCache.removeAll(keepingCapacity: false)
-        upgradedVideoIds.removeAll(keepingCapacity: false)
+        ZSOfficialAudio.clear()
         saveDiskTask?.cancel()
         try? FileManager.default.removeItem(at: diskCacheURL)
         diskCacheLoaded = true
@@ -176,89 +165,77 @@ actor ZsoundAudioExtractor {
     func evict(videoId: String) {
         loadDiskCacheIfNeeded()
         streamCache.removeValue(forKey: videoId)
-        if let upgraded = upgradedVideoIds[videoId] {
-            streamCache.removeValue(forKey: upgraded)
-        }
+        streamCache.removeValue(forKey: ZSOfficialAudio.id(for: videoId))
         scheduleSaveDiskCache()
     }
 
-    func cachedMetadata(for videoId: String) -> TrackMetadataSnapshot? {
-        guard let hit = metadataCache[videoId], Date().timeIntervalSince(hit.savedAt) < 3600 else {
+    /// Audio of [track]: its official song when YouTube Music has one. [urgent] (the user is waiting) gives a slow
+    /// lookup 0.8 s after the track's own stream is ready, then plays that one; the answer is kept for next time.
+    func resolve(track: Track, bypassCache: Bool = false, urgent: Bool = false) async throws -> ResolvedStream {
+        if let known = ZSOfficialAudio.ref(for: track.id) {
+            return try await resolve(videoId: known.id, bypassCache: bypassCache)
+        }
+        // Unstructured on purpose: a clip's own stream must never hold back its official song.
+        let own = Task { try await self.resolve(videoId: track.id, bypassCache: bypassCache) }
+        let lookup = officialLookup(for: track, own: own)
+        let official = urgent ? await Self.firstAnswer(lookup, own: own, grace: 0.8) : await lookup.value
+        if let official { return official }
+        return try await own.value
+    }
+
+    private func officialLookup(for track: Track, own: Task<ResolvedStream, Error>) -> Task<ResolvedStream?, Never> {
+        if let running = officialLookups[track.id] { return running }
+        let task = Task { () -> ResolvedStream? in
+            let found = await self.findOfficial(for: track, own: own)
+            self.officialLookups[track.id] = nil
+            return found
+        }
+        officialLookups[track.id] = task
+        return task
+    }
+
+    /// Official song's stream, or nil when the track's own audio is the right one (or nothing better exists).
+    private func findOfficial(for track: Track, own: Task<ResolvedStream, Error>) async -> ResolvedStream? {
+        var id = await YouTube.officialSongId(for: track.id)
+        if id == track.id {
+            ZSOfficialAudio.remember(track.id, id: track.id, seconds: 0)
             return nil
         }
-        return hit
-    }
-
-    func wasUpgradedToOfficial(_ trackId: String) -> Bool {
-        upgradedVideoIds[trackId] != nil
-    }
-
-    func resolve(track: Track, bypassCache: Bool = false) async throws -> (stream: ResolvedStream, upgraded: Bool) {
-        loadDiskCacheIfNeeded()
-        if !bypassCache, let hit = streamCache[track.id], hit.expiresAt > Date() {
-            if hit.expiresAt.timeIntervalSinceNow < Self.refreshMarginSeconds {
-                let refreshId = upgradedVideoIds[track.id] ?? track.id
-                Task { [weak self] in
-                    _ = try? await self?.resolve(videoId: refreshId, bypassCache: true)
-                }
-            }
-            return (hit, upgradedVideoIds[track.id] != nil)
+        if id == nil, AudioVersionFilter.isExplicitClip(track) {
+            id = await YouTube.findStudioVersion(for: track)?.id
         }
-        var targetId = track.id
-        var confirmedSong = false
-        var prefetched: ResolvedStream?
-        if let mapped = upgradedVideoIds[track.id] {
-            targetId = mapped
-        } else {
-            // No added delay: the track's own stream loads while YouTube Music's Titre / Vidéo pairing is asked.
-            async let direct = try? resolve(videoId: track.id, bypassCache: bypassCache)
-            switch await YouTube.officialSongId(for: track.id) {
-            case .some(let song) where song != track.id:
-                targetId = song
-                upgradedVideoIds[track.id] = song
-            case .some:
-                confirmedSong = true
-                prefetched = await direct
-            case .none:
-                if AudioVersionFilter.isExplicitClip(track), let official = await upgradeToOfficialAudio(for: track) {
-                    targetId = official.id
-                    upgradedVideoIds[track.id] = targetId
-                } else {
-                    prefetched = await direct
-                }
+        if id == nil {
+            // No pairing known and longer than the song itself: look for the official audio of the same length.
+            let ownSeconds = (try? await own.value)?.durationSeconds
+            if ZSTrackDuration.needsOfficialAudio(trackSeconds: track.seconds, streamDuration: ownSeconds) {
+                id = await YouTube.findStudioVersion(for: track, matchingLength: true)?.id
             }
         }
+        guard let id, id != track.id, let stream = try? await resolve(videoId: id) else { return nil }
+        ZSOfficialAudio.remember(track.id, id: id, seconds: stream.durationSeconds ?? 0)
+        return stream
+    }
 
-        var stream: ResolvedStream
-        if let prefetched {
-            stream = prefetched
-        } else {
-            stream = try await resolve(videoId: targetId, bypassCache: bypassCache)
+    /// The lookup's answer, or nil once [grace] seconds have passed after the track's own stream became ready.
+    private static func firstAnswer(
+        _ lookup: Task<ResolvedStream?, Never>,
+        own: Task<ResolvedStream, Error>,
+        grace: Double
+    ) async -> ResolvedStream? {
+        let answers = AsyncStream<ResolvedStream?> { continuation in
+            Task {
+                continuation.yield(await lookup.value)
+                continuation.finish()
+            }
+            Task {
+                guard (try? await own.value) != nil else { return }
+                try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
+                continuation.yield(nil)
+                continuation.finish()
+            }
         }
-        // No pairing known and longer than the song itself: look for the official audio of the same length.
-        if targetId == track.id, !confirmedSong,
-           ZSTrackDuration.needsOfficialAudio(trackSeconds: track.seconds, streamDuration: stream.durationSeconds),
-           let official = await YouTube.findStudioVersion(for: track, matchingLength: true),
-           let officialStream = try? await resolve(videoId: official.id, bypassCache: bypassCache) {
-            targetId = official.id
-            upgradedVideoIds[track.id] = targetId
-            stream = officialStream
-        }
-        if targetId != track.id {
-            insertStream(stream, forKey: track.id)
-        }
-        if metadataCache.count >= maxCacheEntries {
-            pruneOldestMetadata()
-        }
-        metadataCache[track.id] = TrackMetadataSnapshot(
-            videoId: targetId,
-            title: AudioVersionFilter.cleanTitle(track.title),
-            artist: track.artist,
-            thumbnail: track.thumbnail,
-            durationSeconds: stream.durationSeconds ?? (track.seconds > 0 ? Double(track.seconds) : nil),
-            savedAt: Date()
-        )
-        return (stream, targetId != track.id)
+        for await answer in answers { return answer }
+        return nil
     }
 
     func resolve(videoId: String, bypassCache: Bool = false) async throws -> ResolvedStream {
@@ -283,18 +260,10 @@ actor ZsoundAudioExtractor {
         inFlight[videoId] = task
         defer { inFlight.removeValue(forKey: videoId) }
 
-        let resolved = try await task.value
+        var resolved = try await task.value
+        resolved.videoId = videoId
         insertStream(resolved, forKey: videoId)
         return resolved
-    }
-
-    func prefetch(track: Track) async {
-        _ = try? await resolve(track: track, bypassCache: false)
-    }
-
-    func upgradeToOfficialAudio(for track: Track) async -> Track? {
-        guard AudioVersionFilter.isExplicitClip(track) else { return nil }
-        return await YouTube.findStudioVersion(for: track)
     }
 
     private func insertStream(_ stream: ResolvedStream, forKey key: String) {
@@ -346,6 +315,7 @@ actor ZsoundAudioExtractor {
                     expiresAt: Date(timeIntervalSince1970: item.expiresAt),
                     durationSeconds: item.durationSeconds
                 )
+                streamCache[key]?.videoId = key
             }
         }
     }
@@ -387,16 +357,6 @@ actor ZsoundAudioExtractor {
             if let data = try? JSONEncoder().encode(encodedMap) {
                 try? data.write(to: target, options: .atomic)
             }
-        }
-    }
-
-    private func pruneOldestMetadata() {
-        let keysToDrop = metadataCache
-            .sorted { $0.value.savedAt < $1.value.savedAt }
-            .prefix(24)
-            .map(\.key)
-        for k in keysToDrop {
-            metadataCache.removeValue(forKey: k)
         }
     }
 

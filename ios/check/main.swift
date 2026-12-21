@@ -898,6 +898,19 @@ precondition(YouTube.officialSongId(inNext: paired, seedId: "clip1") == "song1",
 precondition(YouTube.officialSongId(inNext: paired, seedId: "song1") == "song1", "song stays itself")
 let lone = nextJSON([["playlistPanelVideoRenderer": panelRow("ugc1", "MUSIC_VIDEO_TYPE_UGC")]])
 precondition(YouTube.officialSongId(inNext: lone, seedId: "ugc1") == nil, "no official song")
+// Local files: the asset's own length picks the official song, the catalog, or half of a doubled M4A length.
+precondition(ZSTrackDuration.resolve(trackSeconds: 237, streamDuration: nil, assetDuration: 164.2, officialSeconds: 164) == 164.2, "official file")
+precondition(ZSTrackDuration.resolve(trackSeconds: 237, streamDuration: nil, assetDuration: 236.8, officialSeconds: 164) == 236.8, "older clip file")
+precondition(ZSTrackDuration.resolve(trackSeconds: 164, streamDuration: nil, assetDuration: 328.4) == 164, "doubled length")
+// Silent end: quick near the expected end, patient before it, never in the middle of a song.
+precondition(ZSTrackDuration.endsOnSilence(position: 165, duration: 237, trackSeconds: 164, silence: 1.3), "blank after the song")
+precondition(!ZSTrackDuration.endsOnSilence(position: 100, duration: 237, trackSeconds: 164, silence: 9), "silence mid-song")
+precondition(!ZSTrackDuration.endsOnSilence(position: 260, duration: 300, trackSeconds: 300, silence: 2), "dramatic pause kept")
+precondition(ZSTrackDuration.endsOnSilence(position: 260, duration: 300, trackSeconds: 300, silence: 2.5), "long silence at the end")
+ZSOfficialAudio.remember("clip-check", id: "song-check", seconds: 164.2)
+precondition(ZSOfficialAudio.id(for: "clip-check") == "song-check" && ZSOfficialAudio.replacedSeconds(for: "clip-check") == 164.2, "mapping kept")
+precondition(ZSOfficialAudio.id(for: "unknown") == "unknown" && ZSOfficialAudio.replacedSeconds(for: "unknown") == 0, "unknown track plays itself")
+ZSOfficialAudio.clear()
 print("queue and duration checks ok")
 
 print("all iOS core checks ok")
