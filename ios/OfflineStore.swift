@@ -233,13 +233,21 @@ final class OfflineStore: ObservableObject {
         do {
             var streamTid = tid
             // Same official song as playback: YouTube Music's Titre / Vidéo pairing first.
-            if let song = await YouTube.officialSongId(for: tid) {
-                streamTid = song
-            } else if AudioVersionFilter.isExplicitClip(track),
-               let studio = await YouTube.findStudioVersion(for: track) {
-                streamTid = studio.id
+            var song: Track?
+            if let known = ZSOfficialAudio.ref(for: tid) {
+                streamTid = known.id
+            } else {
+                song = await YouTube.officialSong(for: tid)
+                if song == nil, AudioVersionFilter.isExplicitClip(track) {
+                    song = await YouTube.findStudioVersion(for: track)
+                }
+                streamTid = song?.id ?? tid
             }
             let resolved = try await YouTube.resolveAudio(streamTid)
+            if let song {
+                let seconds = ZSTrackDuration.trueEnd(resolved.durationSeconds, officialSeconds: song.seconds) ?? 0
+                ZSOfficialAudio.remember(tid, id: song.id, seconds: song.id == tid ? 0 : seconds, track: song)
+            }
             try Task.checkCancellation()
 
             let directFormats = resolved.formats.filter { !$0.isHLS }

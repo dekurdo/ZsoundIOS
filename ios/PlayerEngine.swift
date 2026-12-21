@@ -471,7 +471,9 @@ final class PlayerEngine: ObservableObject {
             updateLockScreen()
             return
         }
-        let delaySeconds = pow(2.0, Double(retryAttempt)) // 1s, 2s, 4s, 8s
+        // Expired or refused address (403, 410): a new one is fetched at once. Otherwise 1, 2, 4 then 8 s.
+        let refused = retryAttempt == 0 && activePlayer.currentItem?.status == .failed
+        let delaySeconds = refused ? 0 : pow(2.0, Double(retryAttempt))
         retryAttempt += 1
         retryTask?.cancel()
         retryTask = Task { [weak self] in
@@ -576,7 +578,8 @@ final class PlayerEngine: ObservableObject {
         commitListen()
         trackChangeDirection = direction
         index = i
-        let track = queue[i]
+        let track = officialized(queue[i])
+        if queue[i] != track { queue[i] = track }
         current = track
         listenedTrack = track
         listenedSeconds = 0
@@ -745,7 +748,7 @@ final class PlayerEngine: ObservableObject {
                 }
             }
 
-            let streamDur = format.durationSeconds ?? resolved.durationSeconds
+            let streamDur = trueLength(format.durationSeconds ?? resolved.durationSeconds, audioId: resolved.videoId, track: track)
             let initialAuthDur = resolveDuration(for: track, streamDuration: streamDur, assetDuration: nil)
             activeAuthoritativeDuration = initialAuthDur > 0 ? initialAuthDur : nil
             if initialAuthDur > 0 {
@@ -778,7 +781,7 @@ final class PlayerEngine: ObservableObject {
             )
             applyLoudnessNormalization(resolved.loudnessDb)
             setPlaying(true)
-            fetchLockScreenArtwork(for: track)
+            fetchLockScreenArtwork(for: current ?? track)
 
             // Weak-network fast fallback (> 850 ms stall on high-bitrate uncached stream)
             fallbackTask?.cancel()
@@ -912,7 +915,7 @@ final class PlayerEngine: ObservableObject {
         Task { [weak self] in
             await self?.dsp.attach(to: item, asset: asset, loudnessDb: resolved.loudnessDb)
         }
-        let streamDur = format.durationSeconds ?? resolved.durationSeconds
+        let streamDur = trueLength(format.durationSeconds ?? resolved.durationSeconds, audioId: resolved.videoId, track: track)
         attachActiveStatusWatch(
             to: item,
             asset: asset,
@@ -989,7 +992,7 @@ final class PlayerEngine: ObservableObject {
                             self.duration = finalDur
                             if let ad = assetSecs, ad.isFinite, ad > finalDur + 4.0 {
                                 // A stream length is exact; a catalog length is rounded to the second below.
-                                let margin = finalDur == Double(track.seconds) ? 0.5 : 0
+                                let margin = finalDur == finalDur.rounded() ? 0.5 : 0
                                 item.forwardPlaybackEndTime = CMTime(seconds: finalDur + margin, preferredTimescale: 1000)
                             }
                             self.updateLockScreen()
@@ -1507,6 +1510,37 @@ final class PlayerEngine: ObservableObject {
         resolveDuration(for: track, streamDuration: nil, assetDuration: nil)
     }
 
+    /// Stream length cut at the official one when the stream carries a blank tail. A clip playing itself has no
+    /// official length to compare with, so it is left whole.
+    private func trueLength(_ stream: Double?, audioId: String, track: Track) -> Double? {
+        var official = 0
+        if let ref = ZSOfficialAudio.ref(for: track.id), ref.id == audioId { official = ref.track?.seconds ?? 0 }
+        if official == 0, audioId == track.id, !AudioVersionFilter.isExplicitClip(track) { official = track.seconds }
+        return ZSTrackDuration.trueEnd(stream, officialSeconds: official)
+    }
+
+    // MARK: - Official title, artists and artwork
+
+    /// A downloaded track keeps its saved metadata: its cover is the one stored for offline use.
+    private func officialized(_ track: Track) -> Track {
+        offline.localAudioURL(for: track.id) == nil ? ZSOfficialAudio.display(track) : track
+    }
+
+    /// Shows the official metadata as soon as it is known, in the queue, the preloaded deck and the player.
+    private func applyOfficialMetadata(for id: String) {
+        for i in queue.indices where queue[i].id == id {
+            let shown = officialized(queue[i])
+            if shown != queue[i] { queue[i] = shown }
+        }
+        if let next = standbyTrack, next.id == id { standbyTrack = officialized(next) }
+        guard let cur = current, cur.id == id else { return }
+        let shown = officialized(cur)
+        guard shown != cur else { return }
+        current = shown
+        updateLockScreen()
+        fetchLockScreenArtwork(for: shown)
+    }
+
     private weak var silenceEndedItem: AVPlayerItem?
 
     /// Real end of the song reached before the end of the file: moves on, with the timers settled on 0:00.
@@ -1515,7 +1549,7 @@ final class PlayerEngine: ObservableObject {
         if seconds < duration * 0.5 { silenceEndedItem = nil }
         guard isPlaying, !isCrossfading, !gaplessArmed, silenceEndedItem !== item, let track = current,
               ZSTrackDuration.endsOnSilence(
-                  position: seconds, duration: duration, trackSeconds: track.seconds, silence: dsp.trailingSilence(for: item)
+                  position: seconds, duration: duration, trackSeconds: Int(knownSeconds(track)), silence: dsp.trailingSilence(for: item)
               ) else { return }
         silenceEndedItem = item
         duration = currentTime
@@ -1995,7 +2029,9 @@ final class PlayerEngine: ObservableObject {
                         }
                     }
                 }
-                let nextStreamDur = format.durationSeconds ?? resolved.durationSeconds
+                let nextStreamDur = self.trueLength(
+                    format.durationSeconds ?? resolved.durationSeconds, audioId: resolved.videoId, track: nextTrack
+                )
                 let nextAuthDur = self.resolveDuration(for: nextTrack, streamDuration: nextStreamDur, assetDuration: nil)
                 self.standbyAuthoritativeDuration = nextAuthDur > 0 ? nextAuthDur : nil
                 self.standbyLoudnessDb = resolved.loudnessDb
@@ -2233,6 +2269,7 @@ final class PlayerEngine: ObservableObject {
         let stream = try await ZsoundAudioExtractor.shared.resolve(track: track, urgent: urgent)
         if streamCache.count > 180 { streamCache.removeAll(keepingCapacity: true) }
         streamCache[track.id] = stream
+        applyOfficialMetadata(for: track.id)
         return stream
     }
 
@@ -2261,7 +2298,7 @@ final class PlayerEngine: ObservableObject {
                 guard !Task.isCancelled else { return }
                 _ = try? await resolveCached(for: upcoming)
                 guard !Task.isCancelled else { return }
-                let thumb = sizedThumb(upcoming.thumbnail, px: 720)
+                let thumb = sizedThumb(officialized(upcoming).thumbnail, px: 720)
                 if !thumb.isEmpty {
                     _ = await ImageLoader.shared.load(thumb)
                 }

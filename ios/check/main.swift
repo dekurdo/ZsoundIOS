@@ -911,6 +911,23 @@ ZSOfficialAudio.remember("clip-check", id: "song-check", seconds: 164.2)
 precondition(ZSOfficialAudio.id(for: "clip-check") == "song-check" && ZSOfficialAudio.replacedSeconds(for: "clip-check") == 164.2, "mapping kept")
 precondition(ZSOfficialAudio.id(for: "unknown") == "unknown" && ZSOfficialAudio.replacedSeconds(for: "unknown") == 0, "unknown track plays itself")
 ZSOfficialAudio.clear()
+// Blank tail: a stream longer than its official length stops there; without an official length nothing is cut.
+precondition(ZSTrackDuration.trueEnd(237, officialSeconds: 164) == 164, "blank tail cut")
+precondition(ZSTrackDuration.trueEnd(166.4, officialSeconds: 164) == 166.4 && ZSTrackDuration.trueEnd(237, officialSeconds: 0) == 237, "real length kept")
+precondition(ZSTrackDuration.resolve(trackSeconds: 237, streamDuration: nil, assetDuration: 164.2) == 164.2, "shorter local file is right")
+// Official title, artist and square artwork replace the clip's, the id stays.
+let clipShown = Track(id: "clip-meta", title: "Politie (Clip officiel)", artist: "Chaine", seconds: 237, thumbnail: "https://i.ytimg.com/vi/x/hqdefault.jpg", isMusicVideo: true)
+let songShown = Track(id: "song-meta", title: "Politie", artist: "Artiste", album: "Album", seconds: 164, thumbnail: "https://lh3.googleusercontent.com/a=w544-h544")
+ZSOfficialAudio.remember("clip-meta", id: "song-meta", seconds: 164.2, track: songShown)
+let shown = ZSOfficialAudio.display(clipShown)
+precondition(shown.id == "clip-meta" && shown.title == "Politie" && shown.artist == "Artiste" && shown.thumbnail == songShown.thumbnail, "official metadata")
+precondition(ZSOfficialAudio.display(songShown) == songShown, "unknown track unchanged")
+ZSOfficialAudio.clear()
+// Altered versions never replace the song and leave the results unless they are asked for.
+precondition(AudioVersionFilter.versionTags("Politie (Sped Up + Reverb)") == ["spedup", "reverb"], "version tags")
+precondition(AudioVersionFilter.versionTags("Alive, Discover Olive").isEmpty, "whole words only")
+precondition(AudioVersionFilter.isUnwantedVersion("Politie (slowed)", query: "politie") && !AudioVersionFilter.isUnwantedVersion("Politie (slowed)", query: "politie slowed"), "asked version kept")
+precondition(AudioVersionFilter.cleanTitle("Politie [Audio]") == "Politie" && AudioVersionFilter.cleanTitle("Politie (HD)") == "Politie", "tags cleaned")
 print("queue and duration checks ok")
 
 print("all iOS core checks ok")

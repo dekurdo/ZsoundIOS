@@ -196,23 +196,24 @@ actor ZsoundAudioExtractor {
 
     /// Official song's stream, or nil when the track's own audio is the right one (or nothing better exists).
     private func findOfficial(for track: Track, own: Task<ResolvedStream, Error>) async -> ResolvedStream? {
-        var id = await YouTube.officialSongId(for: track.id)
-        if id == track.id {
-            ZSOfficialAudio.remember(track.id, id: track.id, seconds: 0)
+        var song = await YouTube.officialSong(for: track.id)
+        if song?.id == track.id {
+            ZSOfficialAudio.remember(track.id, id: track.id, seconds: 0, track: song)
             return nil
         }
-        if id == nil, AudioVersionFilter.isExplicitClip(track) {
-            id = await YouTube.findStudioVersion(for: track)?.id
+        if song == nil, AudioVersionFilter.isExplicitClip(track) {
+            song = await YouTube.findStudioVersion(for: track)
         }
-        if id == nil {
+        if song == nil {
             // No pairing known and longer than the song itself: look for the official audio of the same length.
             let ownSeconds = (try? await own.value)?.durationSeconds
             if ZSTrackDuration.needsOfficialAudio(trackSeconds: track.seconds, streamDuration: ownSeconds) {
-                id = await YouTube.findStudioVersion(for: track, matchingLength: true)?.id
+                song = await YouTube.findStudioVersion(for: track, matchingLength: true)
             }
         }
-        guard let id, id != track.id, let stream = try? await resolve(videoId: id) else { return nil }
-        ZSOfficialAudio.remember(track.id, id: id, seconds: stream.durationSeconds ?? 0)
+        guard let song, song.id != track.id, let stream = try? await resolve(videoId: song.id) else { return nil }
+        let seconds = ZSTrackDuration.trueEnd(stream.durationSeconds, officialSeconds: song.seconds) ?? 0
+        ZSOfficialAudio.remember(track.id, id: song.id, seconds: seconds, track: song)
         return stream
     }
 

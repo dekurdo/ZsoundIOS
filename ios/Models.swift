@@ -339,6 +339,30 @@ enum AudioVersionFilter {
         options: [.caseInsensitive]
     )
 
+    private static let bracketTagRegex = try? NSRegularExpression(
+        pattern: "\\s*[(\\[]\\s*(?:audio|clip\\s+vid[eé]o|vid[eé]o(?:\\s+clip)?|hd|hq|4k)\\s*[)\\]]",
+        options: [.caseInsensitive]
+    )
+
+    private static let versionRegex = try? NSRegularExpression(
+        pattern: "\\b(?:slowed|reverb|sped\\s?up|speed\\s?up|nightcore|8d|bass\\s?boosted|karaoke|live|remix|acoustic|acoustique|instrumental|cover)\\b"
+    )
+    private static let alteredTags: Set<String> = [
+        "slowed", "reverb", "spedup", "speedup", "nightcore", "8d", "bassboosted", "karaoke",
+    ]
+
+    /// Markers of another version of a song (slowed, live, remix...): two tracks are the same recording only with the same ones.
+    static func versionTags(_ title: String) -> Set<String> {
+        let low = title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
+        let matches = versionRegex?.matches(in: low, range: NSRange(low.startIndex..., in: low)) ?? []
+        return Set(matches.compactMap { Range($0.range, in: low) }.map { range in String(low[range]).filter { !$0.isWhitespace } })
+    }
+
+    /// Slowed, sped up, nightcore, karaoke... that the search did not ask for.
+    static func isUnwantedVersion(_ title: String, query: String) -> Bool {
+        !versionTags(title).intersection(alteredTags).subtracting(versionTags(query)).isEmpty
+    }
+
     static func isOfficialSquareThumb(_ url: String) -> Bool {
         let low = url.lowercased()
         return low.contains("lh3.googleusercontent.com")
@@ -375,6 +399,9 @@ enum AudioVersionFilter {
         if let regex = stripRegex {
             let nsRange = NSRange(out.startIndex..<out.endIndex, in: out)
             out = regex.stringByReplacingMatches(in: out, range: nsRange, withTemplate: "")
+        }
+        if let regex = bracketTagRegex {
+            out = regex.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "")
         }
         return out
             .replacingOccurrences(of: "  ", with: " ")
@@ -524,7 +551,11 @@ enum AudioVersionFilter {
             }
         }
 
-        let deduped = entries.map(\.track)
+        var deduped = entries.map(\.track)
+        if let query {
+            let wanted = deduped.filter { !isUnwantedVersion($0.title, query: query) }
+            if !wanted.isEmpty { deduped = wanted }
+        }
         if queryWantsVideo(query) {
             return deduped
         }
@@ -1571,6 +1602,8 @@ enum ZSTrackDuration {
         let asset = valid(assetDuration)
         let known = (stream > 0 ? [stream] : [valid(officialSeconds), Double(trackSeconds)]).filter { $0 > 0 }
         if asset > 0 {
+            // A local file shorter than every known length: the file is right.
+            if stream == 0, known.allSatisfy({ $0 > asset }) { return asset }
             if known.contains(where: { abs(asset - $0) <= 3 }) { return asset }
             // AVFoundation can report twice the real length of a YouTube M4A.
             if let half = known.first(where: { abs(asset - 2 * $0) <= 6 }) { return half }
@@ -1578,13 +1611,19 @@ enum ZSTrackDuration {
         return known.first ?? asset
     }
 
-    /// True when the silence heard at [position] is the end of the song: from 85 % on, 1.3 s close to the expected
+    /// Where the audio really ends: a stream longer than its official catalog length carries a blank tail.
+    /// 0 for [officialSeconds] means no official length is known, so nothing is cut.
+    static func trueEnd(_ stream: Double?, officialSeconds: Int) -> Double? {
+        needsOfficialAudio(trackSeconds: officialSeconds, streamDuration: stream) ? Double(officialSeconds) : stream
+    }
+
+    /// True when the silence heard at [position] is the end of the song: from 85 % on, 1.2 s close to the expected
     /// end, 2.5 s before that so a dramatic pause is never cut.
     static func endsOnSilence(position: Double, duration: Double, trackSeconds: Int, silence: Double) -> Bool {
         guard duration > 30 else { return false }
         let expected = trackSeconds > 30 ? min(duration, Double(trackSeconds)) : duration
         guard position >= expected * 0.85 else { return false }
-        return silence >= (position >= expected - 15 ? 1.3 : 2.5)
+        return silence >= (position >= expected - 15 ? 1.2 : 2.5)
     }
 
     /// A stream notably longer than the song's catalog length is not the official audio (a clip or an upload
@@ -1603,6 +1642,8 @@ enum ZSOfficialAudio {
     struct Ref: Codable, Equatable {
         let id: String
         let seconds: Double
+        /// Official title, artists, album, length and square artwork.
+        var track: Track? = nil
     }
 
     private static let key = "zs.officialAudio"
@@ -1628,10 +1669,29 @@ enum ZSOfficialAudio {
         return r.seconds
     }
 
-    static func remember(_ trackId: String, id: String, seconds: Double) {
+    /// [track] with its official title, artists and square artwork. The id stays the same (likes, playlists, queue).
+    static func display(_ track: Track) -> Track {
+        guard let r = ref(for: track.id), let song = r.track, song.title != "Inconnu", song.artist != "Inconnu" else { return track }
+        let hasSquareArt = AudioVersionFilter.isOfficialSquareThumb(track.thumbnail)
+        if r.id == track.id, hasSquareArt { return track }
+        return Track(
+            id: track.id,
+            title: song.title,
+            artist: song.artist,
+            artistId: song.artistId ?? track.artistId,
+            artists: song.artists,
+            album: song.album.isEmpty ? track.album : song.album,
+            albumId: song.albumId ?? track.albumId,
+            seconds: track.seconds > 0 ? track.seconds : song.seconds,
+            thumbnail: AudioVersionFilter.isOfficialSquareThumb(song.thumbnail) ? song.thumbnail : track.thumbnail,
+            isMusicVideo: r.id != track.id
+        )
+    }
+
+    static func remember(_ trackId: String, id: String, seconds: Double, track: Track? = nil) {
         lock.lock()
         defer { lock.unlock() }
-        let value = Ref(id: id, seconds: seconds)
+        let value = Ref(id: id, seconds: seconds, track: track)
         guard refs[trackId] != value else { return }
         // shortcut: drops everything at the cap, switch to LRU if lookups after a purge become noticeable
         if refs.count >= limit { refs.removeAll() }

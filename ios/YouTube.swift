@@ -23,7 +23,7 @@ actor ResponseCache {
     private var searches: [String: (value: SearchResults, exp: Date)] = [:]
     private var newReleasesCache: (value: [CollectionItem], exp: Date)?
     private var studioUpgradeCache: [String: (track: Track?, exp: Date)] = [:]
-    private var officialSongCache: [String: (id: String?, exp: Date)] = [:]
+    private var officialSongCache: [String: (song: Track?, exp: Date)] = [:]
 
     private struct DiskArtistEnvelope: Codable {
         let savedAt: Date
@@ -140,11 +140,11 @@ actor ResponseCache {
         studioUpgradeCache[id] = (track, Date().addingTimeInterval(1800))
     }
 
-    func getOfficialSong(_ id: String) -> (found: Bool, id: String?) {
+    func getOfficialSong(_ id: String) -> (found: Bool, song: Track?) {
         guard let hit = officialSongCache[id], hit.exp > Date() else { return (false, nil) }
-        return (true, hit.id)
+        return (true, hit.song)
     }
-    func setOfficialSong(_ id: String, _ official: String?) {
+    func setOfficialSong(_ id: String, _ official: Track?) {
         if officialSongCache.count > 400 { officialSongCache.removeAll(keepingCapacity: true) }
         officialSongCache[id] = (official, Date().addingTimeInterval(official == nil ? 600 : 6 * 3600))
     }
@@ -305,7 +305,8 @@ enum YouTube {
         let artistNorm = primaryArtist.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
 
         let best = candidates.first { cand in
-            guard cand.id != track.id, !AudioVersionFilter.isExplicitClip(cand) else { return false }
+            guard cand.id != track.id, !AudioVersionFilter.isExplicitClip(cand),
+                  AudioVersionFilter.versionTags(cand.title) == AudioVersionFilter.versionTags(track.title) else { return false }
             if matchingLength, abs(cand.seconds - track.seconds) > Int(ZSTrackDuration.officialLengthTolerance) { return false }
             let candBase = AudioVersionFilter.normalizedBaseKey(title: cand.title, artist: cand.artist)
             if candBase == targetBase { return true }
@@ -1047,19 +1048,23 @@ enum YouTube {
     /// Official song id for [seedId] in a `next` response: the seed itself when it is the song, its paired song
     /// when it is a clip, nil when YouTube Music has no official song for it.
     static func officialSongId(inNext json: [String: Any]?, seedId: String) -> String? {
+        officialSongRow(inNext: json, seedId: seedId)?["videoId"] as? String
+    }
+
+    private static func officialSongRow(inNext json: [String: Any]?, seedId: String) -> [String: Any]? {
         for item in panelItems(json) {
             let rows = panelRows(item)
             guard rows.contains(where: { $0["videoId"] as? String == seedId }) else { continue }
-            return rows.first(where: isOfficialSongRow)?["videoId"] as? String
+            return rows.first(where: isOfficialSongRow)
         }
         return nil
     }
 
-    /// The official song YouTube Music plays for [videoId] (same Titre / Vidéo pairing as its app). Cached.
-    static func officialSongId(for videoId: String) async -> String? {
-        if let known = ZSOfficialAudio.ref(for: videoId) { return known.id }
+    /// The official song YouTube Music plays for [videoId] (same Titre / Vidéo pairing as its app), with its real
+    /// title, artists, length and square artwork. Cached.
+    static func officialSong(for videoId: String) async -> Track? {
         let cached = await responseCache.getOfficialSong(videoId)
-        if cached.found { return cached.id }
+        if cached.found { return cached.song }
         let body: [String: Any] = [
             "context": ["client": webClient],
             "videoId": videoId,
@@ -1069,7 +1074,7 @@ enum YouTube {
             "Origin": "https://music.youtube.com",
             "User-Agent": webUserAgent,
         ]) as? [String: Any] else { return nil }
-        let official = officialSongId(inNext: json, seedId: videoId)
+        let official = parsePanelItem(officialSongRow(inNext: json, seedId: videoId))
         await responseCache.setOfficialSong(videoId, official)
         return official
     }
