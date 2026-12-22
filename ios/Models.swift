@@ -408,21 +408,70 @@ enum AudioVersionFilter {
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-|")))
     }
 
+    private static let featRegex = try? NSRegularExpression(
+        pattern: "\\s*[(\\[]\\s*(?:feat|ft|featuring|avec|with)\\b[^)\\]]*[)\\]]|\\s+(?:feat|ft|featuring)\\b.*$",
+        options: [.caseInsensitive]
+    )
+
+    private static func words(_ raw: String) -> String {
+        raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .lowercased()
+    }
+
+    /// "Artiste - Titre (Clip officiel) (feat. X)" and "Titre" give the same key.
+    private static func titleKey(_ title: String, artists: [String]) -> String {
+        var clean = cleanTitle(title)
+        if let regex = featRegex {
+            clean = regex.stringByReplacingMatches(in: clean, range: NSRange(clean.startIndex..., in: clean), withTemplate: "")
+        }
+        let key = words(clean)
+        if [" - ", " \u{2013} ", " \u{2014} ", " | "].contains(where: { title.contains($0) }),
+           let artist = artists.map(words).first(where: { !$0.isEmpty && key.hasPrefix($0 + " ") }) {
+            return String(key.dropFirst(artist.count + 1))
+        }
+        return key.isEmpty ? title.trimmingCharacters(in: .whitespacesAndNewlines) : key
+    }
+
     static func normalizedBaseKey(title: String, artist: String) -> String {
-        let cleanT = cleanTitle(title)
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-            .lowercased()
         let firstArtist = ArtistParser.splitArtistNames(artist).first ?? artist
-        let cleanA = firstArtist
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-            .lowercased()
-        return "\(cleanT)|\(cleanA)"
+        return "\(titleKey(title, artists: [firstArtist]))|\(words(firstArtist))"
+    }
+
+    /// [candidate] is the studio version of [track]: same title, same version (live, remix...) and an artist in common.
+    static func isStudioVersion(_ candidate: Track, of track: Track) -> Bool {
+        guard candidate.id != track.id, !isExplicitClip(candidate),
+              versionTags(candidate.title) == versionTags(track.title) else { return false }
+        let artists = ArtistParser.splitArtistNames(track.artist)
+        let candidateArtists = ArtistParser.splitArtistNames(candidate.artist)
+        let shared = Set(artists.map(words)).intersection(candidateArtists.map(words)).subtracting([""])
+        return !shared.isEmpty && titleKey(candidate.title, artists: candidateArtists) == titleKey(track.title, artists: artists)
+    }
+
+    private static func closeLengths(_ a: Int, _ b: Int) -> Bool { a == 0 || b == 0 || abs(a - b) <= 3 }
+
+    /// Same id, or same title, first artist and length (3 s of tolerance).
+    static func isSameSong(_ a: Track, _ b: Track) -> Bool {
+        a.id == b.id || (closeLengths(a.seconds, b.seconds)
+            && normalizedBaseKey(title: a.title, artist: a.artist) == normalizedBaseKey(title: b.title, artist: b.artist))
+    }
+
+    /// Tracks of [candidates] found neither in [existing] nor earlier in the list, in the same order.
+    static func newSongs(_ candidates: [Track], existing: [Track] = []) -> [Track] {
+        var ids = Set<String>()
+        var lengths: [String: [Int]] = [:]
+        func isNew(_ t: Track) -> Bool {
+            let key = normalizedBaseKey(title: t.title, artist: t.artist)
+            let known = lengths[key] ?? []
+            let fresh = !ids.contains(t.id) && !known.contains { closeLengths($0, t.seconds) }
+            ids.insert(t.id)
+            lengths[key] = known + [t.seconds]
+            return fresh
+        }
+        existing.forEach { _ = isNew($0) }
+        return candidates.filter { isNew($0) }
     }
 
     static func isExplicitClip(_ track: Track) -> Bool {
@@ -1593,6 +1642,43 @@ extension Array {
     }
 }
 
+/// Rules of the queue, kept apart from the player so they can be tested.
+enum ZSQueue {
+    /// One row of the queue sheet. The id follows the track when rows move (a track can appear twice).
+    struct Row: Identifiable {
+        let id: String
+        let offset: Int
+        let track: Track
+    }
+
+    static func rows(_ tracks: [Track]) -> [Row] {
+        var seen: [String: Int] = [:]
+        return tracks.enumerated().map { offset, track in
+            seen[track.id, default: 0] += 1
+            return Row(id: "\(track.id)#\(seen[track.id] ?? 1)", offset: offset, track: track)
+        }
+    }
+
+    /// Upcoming tracks once [track] is added by hand: first, or after the other hand-added ones. A song already
+    /// waiting is moved, never doubled.
+    static func enqueued(_ track: Track, manual: [Track], next: [Track], first: Bool) -> (manual: [Track], next: [Track]) {
+        var m = manual.filter { !AudioVersionFilter.isSameSong($0, track) }
+        m.insert(track, at: first ? 0 : m.count)
+        return (m, next.filter { !AudioVersionFilter.isSameSong($0, track) })
+    }
+
+    /// Queue and index when shuffle is turned off: [original] order again, tracks added since then are kept.
+    static func unshuffled(_ queue: [Track], index: Int, manual: [Track], original: [Track]) -> (queue: [Track], index: Int) {
+        let at = original.firstIndex { $0.id == queue[index].id }
+        let head = at.map { Array(original.prefix($0 + 1)) } ?? Array(queue.prefix(index + 1))
+        let placed = Set((head + manual).map(\.id))
+        let known = Set(original.map(\.id))
+        let tail = original.dropFirst(at.map { $0 + 1 } ?? 0).filter { !placed.contains($0.id) }
+            + queue.dropFirst(index + 1).filter { !known.contains($0.id) && !placed.contains($0.id) }
+        return (head + manual + tail, head.count - 1)
+    }
+}
+
 enum ZSTrackDuration {
     /// Playback length of a track: the real length of the audio that plays, never shortened.
     /// A local file has no stream length: its own length decides between the official song and the catalog.
@@ -1646,10 +1732,11 @@ enum ZSOfficialAudio {
         var track: Track? = nil
     }
 
-    private static let key = "zs.officialAudio"
+    private static let key = "zs.officialAudio.v2"
     private static let limit = 1500
     private static let lock = NSLock()
     private static var refs: [String: Ref] = {
+        UserDefaults.standard.removeObject(forKey: "zs.officialAudio") // looser matching: some entries were another song
         guard let data = UserDefaults.standard.data(forKey: key) else { return [:] }
         return (try? JSONDecoder().decode([String: Ref].self, from: data)) ?? [:]
     }()
@@ -1669,11 +1756,12 @@ enum ZSOfficialAudio {
         return r.seconds
     }
 
-    /// [track] with its official title, artists and square artwork. The id stays the same (likes, playlists, queue).
-    static func display(_ track: Track) -> Track {
+    /// [track] with its official title, artists, length and square artwork. The id stays the same (likes, playlists,
+    /// queue). [keepsLength]: a file already downloaded keeps its own length.
+    static func display(_ track: Track, keepsLength: Bool = false) -> Track {
         guard let r = ref(for: track.id), let song = r.track, song.title != "Inconnu", song.artist != "Inconnu" else { return track }
         let hasSquareArt = AudioVersionFilter.isOfficialSquareThumb(track.thumbnail)
-        if r.id == track.id, hasSquareArt { return track }
+        if r.id == track.id, track.seconds > 0, hasSquareArt { return track }
         return Track(
             id: track.id,
             title: song.title,
@@ -1682,7 +1770,7 @@ enum ZSOfficialAudio {
             artists: song.artists,
             album: song.album.isEmpty ? track.album : song.album,
             albumId: song.albumId ?? track.albumId,
-            seconds: track.seconds > 0 ? track.seconds : song.seconds,
+            seconds: (keepsLength && track.seconds > 0) || song.seconds <= 0 ? track.seconds : song.seconds,
             thumbnail: AudioVersionFilter.isOfficialSquareThumb(song.thumbnail) ? song.thumbnail : track.thumbnail,
             isMusicVideo: r.id != track.id
         )

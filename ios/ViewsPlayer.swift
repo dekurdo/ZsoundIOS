@@ -1244,15 +1244,10 @@ struct QueueSheetView: View {
 
             if !split.manual.isEmpty {
                 Section {
-                    ForEach(Array(split.manual.enumerated()), id: \.offset) { offset, track in
-                        upcomingRow(track, qIndex: player.index + 1 + offset, p: p)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
-                                    player.removeUpcoming(manual: true, at: offset)
-                                } label: {
-                                    Label("Retirer", systemImage: "trash")
-                                }
-                            }
+                    ForEach(ZSQueue.rows(split.manual)) { row in
+                        upcomingRow(row.track, qIndex: player.index + 1 + row.offset, p: p) {
+                            player.removeUpcoming(manual: true, at: row.offset)
+                        }
                     }
                     .onMove { player.moveUpcoming(manual: true, from: $0, to: $1) }
                 } header: {
@@ -1275,15 +1270,10 @@ struct QueueSheetView: View {
                         .foregroundColor(p.textMuted)
                         .queueRowStyle()
                 } else {
-                    ForEach(Array(split.next.enumerated()), id: \.offset) { offset, track in
-                        upcomingRow(track, qIndex: player.index + 1 + split.manual.count + offset, p: p)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
-                                    player.removeUpcoming(manual: false, at: offset)
-                                } label: {
-                                    Label("Retirer", systemImage: "trash")
-                                }
-                            }
+                    ForEach(ZSQueue.rows(split.next)) { row in
+                        upcomingRow(row.track, qIndex: player.index + 1 + split.manual.count + row.offset, p: p) {
+                            player.removeUpcoming(manual: false, at: row.offset)
+                        }
                     }
                     .onMove { player.moveUpcoming(manual: false, from: $0, to: $1) }
                 }
@@ -1309,6 +1299,7 @@ struct QueueSheetView: View {
             }
         }
         .listStyle(.plain)
+        .environment(\.editMode, .constant(.active)) // system drag handle on the right of every upcoming track
         .scrollContentBackground(.hidden)
         .background(p.surface.ignoresSafeArea())
         .presentationDetents([.medium, .large])
@@ -1322,8 +1313,8 @@ struct QueueSheetView: View {
             .textCase(nil)
     }
 
-    /// One upcoming track: tap to play it now, drag the handle on the right to reorder, swipe left to remove.
-    private func upcomingRow(_ track: Track, qIndex: Int, p: ZSPalette) -> some View {
+    /// One upcoming track: tap to play it now, cross to remove it, handle on the right (drawn by the list) to reorder.
+    private func upcomingRow(_ track: Track, qIndex: Int, p: ZSPalette, onRemove: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             Button {
                 player.playAt(qIndex)
@@ -1347,11 +1338,15 @@ struct QueueSheetView: View {
             }
             .buttonStyle(.plain)
 
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundColor(p.textMuted.opacity(0.7))
-                .frame(width: 30, height: 40)
-                .accessibilityLabel("Déplacer")
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(p.textMuted.opacity(0.7))
+                    .frame(width: 36, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Retirer \(track.title) de la file")
         }
         .queueRowStyle()
     }

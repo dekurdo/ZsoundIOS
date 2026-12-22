@@ -293,32 +293,21 @@ enum YouTube {
         let cleanTitle = AudioVersionFilter.cleanTitle(track.title)
         let primaryArtist = ArtistParser.splitArtistNames(track.artist).first ?? track.artist
         let searchQuery = [cleanTitle, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
-        guard !searchQuery.isEmpty,
-              let candidates = try? await search(searchQuery)
-        else {
-            await responseCache.setStudioUpgrade(track.id, nil)
-            return nil
-        }
-
-        let targetBase = AudioVersionFilter.normalizedBaseKey(title: cleanTitle, artist: primaryArtist)
-        let cleanNorm = cleanTitle.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
-        let artistNorm = primaryArtist.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
-
+        // An empty answer is often a network failure: it is not remembered.
+        guard !searchQuery.isEmpty, let candidates = try? await search(searchQuery), !candidates.isEmpty else { return nil }
         let best = candidates.first { cand in
-            guard cand.id != track.id, !AudioVersionFilter.isExplicitClip(cand),
-                  AudioVersionFilter.versionTags(cand.title) == AudioVersionFilter.versionTags(track.title) else { return false }
-            if matchingLength, abs(cand.seconds - track.seconds) > Int(ZSTrackDuration.officialLengthTolerance) { return false }
-            let candBase = AudioVersionFilter.normalizedBaseKey(title: cand.title, artist: cand.artist)
-            if candBase == targetBase { return true }
-            let candTitle = AudioVersionFilter.cleanTitle(cand.title).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
-            let candArtist = cand.artist.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current).lowercased()
-            let titleMatches = candTitle == cleanNorm || candTitle.contains(cleanNorm) || cleanNorm.contains(candTitle)
-            let artistMatches = artistNorm.isEmpty || candArtist.contains(artistNorm) || artistNorm.contains(candArtist)
-            return titleMatches && artistMatches
+            AudioVersionFilter.isStudioVersion(cand, of: track)
+                && (!matchingLength || abs(cand.seconds - track.seconds) <= Int(ZSTrackDuration.officialLengthTolerance))
         }
-
         await responseCache.setStudioUpgrade(track.id, best)
         return best
+    }
+
+    /// Official audio of [track], or nil when the catalog has none. YouTube Music no longer pairs a clip with its song
+    /// for signed-out clients, so a clip is looked up in the "Titres" catalog first.
+    static func officialVersion(of track: Track) async -> Track? {
+        if let song = await findStudioVersion(for: track) { return song }
+        return await officialSong(for: track.id)
     }
 
     static func newReleases() async -> [CollectionItem] {
@@ -617,7 +606,9 @@ enum YouTube {
         return page
     }
 
-    static func radio(videoId: String, playlistId: String? = nil) async throws -> [Track] {
+    static func radio(videoId seedId: String, playlistId: String? = nil) async throws -> [Track] {
+        // The radio of a clip only holds clips, the one of a song only songs.
+        let videoId = playlistId == nil ? ZSOfficialAudio.id(for: seedId) : seedId
         let listId = playlistId ?? "RDAMVM\(videoId)"
         let cacheKey = "\(videoId)|\(listId)"
         if let hit = await responseCache.getRadio(cacheKey) { return hit }
@@ -1074,7 +1065,12 @@ enum YouTube {
             "Origin": "https://music.youtube.com",
             "User-Agent": webUserAgent,
         ]) as? [String: Any] else { return nil }
-        let official = parsePanelItem(officialSongRow(inNext: json, seedId: videoId))
+        var official = parsePanelItem(officialSongRow(inNext: json, seedId: videoId))
+        if official == nil,
+           let own = parsePanelItem(panelItems(json).flatMap(panelRows).first(where: { $0["videoId"] as? String == videoId })) {
+            // A clip saved without its type is recognised here.
+            official = await findStudioVersion(for: own)
+        }
         await responseCache.setOfficialSong(videoId, official)
         return official
     }

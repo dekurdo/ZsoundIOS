@@ -140,6 +140,7 @@ final class PlayerEngine: ObservableObject {
     private var prefetchedId: String?
     private var radioSeededId: String?
     private var radioLoading = false
+    private var radioTask: Task<Void, Never>?
     private var statusWatch: AnyCancellable?
     private var standbyStatusWatch: AnyCancellable?
     private var previousStatusWatch: AnyCancellable?
@@ -188,6 +189,7 @@ final class PlayerEngine: ObservableObject {
     /// Time To First Audio of the current start: when it was asked, what plays, and the position it starts from.
     private var ttfa: (asked: Date, kind: String, from: Double)?
     private static let ttfaLog = Logger(subsystem: "app.zsound", category: "TTFA")
+    private static let errorLog = Logger(subsystem: "app.zsound", category: "Player")
 
     init(library: LibraryStore, offline: OfflineStore) {
         self.library = library
@@ -472,8 +474,9 @@ final class PlayerEngine: ObservableObject {
             return
         }
         // Expired or refused address (403, 410): a new one is fetched at once. Otherwise 1, 2, 4 then 8 s.
-        let refused = retryAttempt == 0 && activePlayer.currentItem?.status == .failed
-        let delaySeconds = refused ? 0 : pow(2.0, Double(retryAttempt))
+        let refused = activePlayer.currentItem?.status == .failed
+        if refused { logFailure("lecture", activePlayer.currentItem) }
+        let delaySeconds = refused && retryAttempt == 0 ? 0 : pow(2.0, Double(retryAttempt))
         retryAttempt += 1
         retryTask?.cancel()
         retryTask = Task { [weak self] in
@@ -487,10 +490,21 @@ final class PlayerEngine: ObservableObject {
                 if self.isPlaying { self.activePlayer.playImmediately(atRate: Float(self.library.playbackSpeed)) }
                 return
             }
-            self.streamCache.removeValue(forKey: track.id)
-            await ZsoundAudioExtractor.shared.evict(videoId: track.id)
+            if refused {
+                self.streamCache.removeAll()
+                await ZsoundAudioExtractor.shared.onRefused()
+            } else {
+                self.streamCache.removeValue(forKey: track.id)
+                await ZsoundAudioExtractor.shared.evict(videoId: track.id)
+            }
             await self.loadAndPlay(track: track, resumeAt: max(resumeAt, self.currentTime), isRetry: true)
         }
+    }
+
+    private func logFailure(_ place: String, _ item: AVPlayerItem?) {
+        let code = item?.errorLog()?.events.last?.errorStatusCode ?? 0
+        let reason = item?.error?.localizedDescription ?? "-"
+        Self.errorLog.error("Erreur \(place, privacy: .public) : \(reason, privacy: .public), code \(code)")
     }
 
     // MARK: - Playback API
@@ -499,6 +513,7 @@ final class PlayerEngine: ObservableObject {
         guard !tracks.isEmpty else { return }
         Haptics.light()
         cancelCrossfade()
+        cancelRadioTopUp()
         mixBuildTask?.cancel()
         mixBuildTask = nil
         isBuildingMix = false
@@ -526,6 +541,7 @@ final class PlayerEngine: ObservableObject {
     func playMix(from seed: Track, title: String? = nil) {
         Haptics.light()
         cancelCrossfade()
+        cancelRadioTopUp()
         mixBuildTask?.cancel()
         self.source = PlaySource(title: title ?? "Mix \(seed.title)", kind: .radio, id: seed.id)
         self.shuffle = false
@@ -555,8 +571,7 @@ final class PlayerEngine: ObservableObject {
                 limit: 30
             )
             guard !Task.isCancelled, current?.id == seed.id, !mix.isEmpty else { return [] }
-            let existing = Set(queue.map(\.id))
-            let added = mix.filter { !existing.contains($0.id) }
+            let added = AudioVersionFilter.newSongs(mix, existing: queue)
             if !added.isEmpty {
                 queue.append(contentsOf: added)
                 triggerProactivePreload()
@@ -706,7 +721,7 @@ final class PlayerEngine: ObservableObject {
             try AVAudioSession.sharedInstance().setActive(true)
             refreshAudioOutputRoute()
             guard !Task.isCancelled, current?.id == track.id else { return }
-            let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
+            let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.producerUserAgent : format.userAgent
             let asset: AVURLAsset
             activeResourceLoader?.cancelAll()
             activeResourceLoader = nil
@@ -906,7 +921,7 @@ final class PlayerEngine: ObservableObject {
     ) {
         activeResourceLoader?.cancelAll()
         activeResourceLoader = nil
-        let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
+        let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.producerUserAgent : format.userAgent
         let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
         let item = AVPlayerItem(asset: asset)
         item.preferredForwardBufferDuration = 10.0
@@ -1136,15 +1151,19 @@ final class PlayerEngine: ObservableObject {
         guard let cur = current else { return }
         if shuffle {
             originalOrder = queue
-            let upcoming = queue.enumerated().filter { $0.offset > index }.map { $0.element }.shuffled()
-            queue = Array(queue.prefix(index + 1)) + upcoming
+            let split = upcomingSplit // tracks added by hand keep their order
+            queue = Array(queue.prefix(index + 1)) + split.manual + split.next.shuffled()
             if library.smartShuffle {
                 applySmartShuffle(seed: cur)
             }
-        } else if let original = originalOrder {
-            queue = original
+        } else if let original = originalOrder, queue.indices.contains(index) {
+            let restored = ZSQueue.unshuffled(queue, index: index, manual: upcomingSplit.manual, original: original)
+            let manualIds = manualQueueIds
+            manualQueueIds = [] // the queue and its index change together
+            queue = restored.queue
+            index = restored.index
+            manualQueueIds = manualIds
             originalOrder = nil
-            index = queue.firstIndex(where: { $0.id == cur.id }) ?? 0
         }
         triggerProactivePreload()
         showToast(shuffle ? (library.smartShuffle ? "Smart Shuffle activé" : "Lecture aléatoire activée") : "Lecture aléatoire désactivée")
@@ -1156,34 +1175,32 @@ final class PlayerEngine: ObservableObject {
         showToast(repeatMode.toastFR)
     }
 
-    func playNext(_ track: Track) {
-        Haptics.light()
-        if current == nil {
-            playList([track], startAt: 0, source: PlaySource(title: track.title, kind: .shelf))
-            return
-        }
-        manualQueueIds.insert(track.id)
-        queue.insert(track, at: min(index + 1, queue.count))
-        cancelCrossfade()
-        triggerProactivePreload()
-        showToast("Sera lu ensuite")
-    }
+    func playNext(_ track: Track) { enqueue(track, first: true, toast: "Sera lu ensuite") }
 
-    func addToQueue(_ track: Track) {
+    func addToQueue(_ track: Track) { enqueue(track, first: false, toast: "Ajouté à la file d'attente") }
+
+    /// Only adds: what plays (or is paused) never changes. With nothing loaded, the track waits in the player, paused.
+    private func enqueue(_ added: Track, first: Bool, toast: String) {
         Haptics.light()
-        if current == nil {
-            playList([track], startAt: 0, source: PlaySource(title: track.title, kind: .shelf))
+        let track = officialized(added)
+        guard current != nil, queue.indices.contains(index) else {
+            source = PlaySource(title: track.title, kind: .shelf)
+            originalOrder = nil
+            queue = [track]
+            playAt(0, autoplay: false)
+            showToast(toast)
             return
         }
-        // After the other tracks added by hand, before the rest of the playlist.
-        let insertAt = min(index + 1 + upcomingSplit.manual.count, queue.count)
+        let nextId = queue.indices.contains(index + 1) ? queue[index + 1].id : nil
+        let split = upcomingSplit
+        let upcoming = ZSQueue.enqueued(track, manual: split.manual, next: split.next, first: first)
         manualQueueIds.insert(track.id)
-        queue.insert(track, at: insertAt)
-        if insertAt == index + 1 {
-            cancelCrossfade()
+        queue = Array(queue.prefix(index + 1)) + upcoming.manual + upcoming.next
+        if queue[index + 1].id != nextId {
+            if !isCrossfading { cancelCrossfade() }
             triggerProactivePreload()
         }
-        showToast("Ajouté à la file d'attente")
+        showToast(toast)
     }
 
     /// Upcoming tracks split into the ones added by hand (played first) and the rest of the context.
@@ -1243,13 +1260,20 @@ final class PlayerEngine: ObservableObject {
         guard queue.indices.contains(idx), idx != index else { return }
         if standbyIndex == idx { cancelCrossfade() }
         // Removing a track from the queue counts as a skip for the recommendations.
-        library.recordSkip(track: queue.remove(at: idx))
+        let removed = queue.remove(at: idx)
+        library.recordSkip(track: removed)
+        originalOrder?.removeAll { $0.id == removed.id } // does not come back when shuffle is turned off
         if idx < index { index -= 1 }
+        triggerProactivePreload()
     }
 
     func clearUpcomingQueue() {
         cancelCrossfade()
         guard index + 1 < queue.count else { return }
+        mixBuildTask?.cancel()
+        cancelRadioTopUp()
+        radioSeededId = current?.id // stays empty until this track ends
+        originalOrder = nil
         manualQueueIds = []
         queue = Array(queue.prefix(index + 1))
         showToast("File d'attente vidée")
@@ -1274,7 +1298,7 @@ final class PlayerEngine: ObservableObject {
         showToast("Préparation de la radio…")
         do {
             let tracks = try await YouTube.radio(videoId: track.id, playlistId: playlistId)
-            let finalList = playlistId != nil ? tracks : ([track] + tracks)
+            let finalList = AudioVersionFilter.newSongs(playlistId != nil ? tracks : ([track] + tracks))
             guard !finalList.isEmpty else {
                 showToast("Radio indisponible")
                 return
@@ -1636,13 +1660,13 @@ final class PlayerEngine: ObservableObject {
         standbyPlayer.setRate(Float(library.playbackSpeed), time: .zero, atHostTime: start)
     }
 
-    /// Debug log, readable in Console.app with the category "TTFA".
+    /// Time to first audio, readable in Console.app with the category "TTFA".
     private func logFirstAudio(at seconds: Double) {
         guard let start = ttfa, isPlaying, seconds > start.from else { return }
         ttfa = nil
         let played = (seconds - start.from) / max(0.5, library.playbackSpeed)
         let ms = Int((Date().timeIntervalSince(start.asked) - played) * 1000)
-        Self.ttfaLog.debug("TTFA \(ms) ms (\(start.kind, privacy: .public))")
+        Self.ttfaLog.notice("TTFA \(ms) ms (\(start.kind, privacy: .public))")
     }
 
     // MARK: - Dual-Deck Equal-Power Crossfade
@@ -1756,7 +1780,7 @@ final class PlayerEngine: ObservableObject {
                 guard !Task.isCancelled, self.previousIndex == prevIdx, self.previousTrack?.id == prevTrack.id else { return }
                 let req: AudioQuality = self.isCellular ? self.library.cellularQuality : self.library.wifiQuality
                 guard let (format, eff) = YouTube.pickFormat(from: resolved, quality: req, isCellular: self.isCellular, isConstrained: self.isConstrained) else { return }
-                let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
+                let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.producerUserAgent : format.userAgent
                 await self.loadURLIntoPrevious(
                     url: format.url,
                     ua: ua,
@@ -2011,7 +2035,7 @@ final class PlayerEngine: ObservableObject {
                     isConstrained: self.isConstrained
                 ) else { return }
 
-                let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
+                let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.producerUserAgent : format.userAgent
                 let asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
                 await self.preloadAssetKeys(asset)
                 guard !Task.isCancelled, self.standbyIndex == nextIdx, self.standbyTrack?.id == nextTrack.id else { return }
@@ -2059,8 +2083,11 @@ final class PlayerEngine: ObservableObject {
                                 self.beginCrossfade(remaining: rem)
                             }
                         } else if status == .failed {
-                            self.streamCache.removeValue(forKey: nextTrack.id)
-                            Task { await ZsoundAudioExtractor.shared.evict(videoId: nextTrack.id) }
+                            self.logFailure("préchargement", self.standbyPlayer.currentItem)
+                            if self.isOnline {
+                                self.streamCache.removeAll()
+                                Task { await ZsoundAudioExtractor.shared.onRefused() }
+                            }
                             self.standbyIndex = nil
                             self.standbyTrack = nil
                             self.standbyStatusWatch = nil
@@ -2337,9 +2364,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func applySmartShuffle(seed: Track) {
-        let baseUpcoming = Array(queue.dropFirst(index + 1))
-        guard !baseUpcoming.isEmpty else { return }
-        let existing = Set(queue.map(\.id))
+        guard !upcomingSplit.next.isEmpty else { return }
         let seedId = seed.id
         Task {
             let recs = await YouTube.buildMix(
@@ -2352,11 +2377,19 @@ final class PlayerEngine: ObservableObject {
                 limit: 12
             )
             guard shuffle, current?.id == seedId else { return }
-            let fresh = recs.filter { !existing.contains($0.id) }
-            guard !fresh.isEmpty else { return }
-            let interleaved = ZSAlgorithm.interleave(baseUpcoming, with: fresh, every: 4)
-            queue = Array(queue.prefix(index + 1)) + interleaved
+            // Read now: the queue may have been edited while the suggestions were loading.
+            let split = upcomingSplit
+            let fresh = AudioVersionFilter.newSongs(recs, existing: queue)
+            guard !fresh.isEmpty, !split.next.isEmpty else { return }
+            queue = Array(queue.prefix(index + 1)) + split.manual + ZSAlgorithm.interleave(split.next, with: fresh, every: 4)
+            triggerProactivePreload()
         }
+    }
+
+    private func cancelRadioTopUp() {
+        radioTask?.cancel()
+        radioTask = nil
+        radioLoading = false
     }
 
     private func topUpRadioIfNeeded() {
@@ -2371,13 +2404,14 @@ final class PlayerEngine: ObservableObject {
         let recent = library.recents
         let recState = library.recommendationState
         let mode = library.algoMode
-        Task {
-            defer { radioLoading = false }
+        radioTask = Task {
             let list = await YouTube.buildMix(seed: cur, profile: profile, recommendationState: recState, liked: liked, recent: recent, mode: mode, limit: 25)
-            let existing = Set(queue.map(\.id))
-            let added = list.filter { !existing.contains($0.id) }
+            guard !Task.isCancelled else { return } // another list was started or the queue was cleared
+            radioLoading = false
+            let added = AudioVersionFilter.newSongs(list, existing: queue)
             if !added.isEmpty {
                 queue.append(contentsOf: added)
+                triggerProactivePreload()
             }
         }
     }
@@ -2387,12 +2421,12 @@ final class PlayerEngine: ObservableObject {
             setPlaying(false)
             return
         }
-        if let pending = mixBuildTask {
-            _ = await pending.value
-            if queue.indices.contains(index + 1) {
-                playAt(index + 1)
-                return
-            }
+        _ = await mixBuildTask?.value
+        await radioTask?.value
+        guard current?.id == track.id else { return }
+        if queue.indices.contains(index + 1) {
+            playAt(index + 1)
+            return
         }
         let list = await YouTube.buildMix(
             seed: track,
@@ -2403,8 +2437,8 @@ final class PlayerEngine: ObservableObject {
             mode: library.algoMode,
             limit: 25
         )
-        let existing = Set(queue.map(\.id))
-        let added = list.filter { !existing.contains($0.id) }
+        guard current?.id == track.id else { return }
+        let added = AudioVersionFilter.newSongs(list, existing: queue)
         if !added.isEmpty {
             let startIdx = queue.count
             queue.append(contentsOf: added)
@@ -2478,12 +2512,12 @@ final class PlayerEngine: ObservableObject {
               let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
               saved.queue.indices.contains(saved.index)
         else { return }
-        queue = saved.queue
+        queue = saved.queue.map { officialized($0) }
         index = saved.index
         source = saved.source
-        current = saved.queue[saved.index]
+        current = queue[saved.index]
         currentTime = saved.time
-        duration = knownSeconds(saved.queue[saved.index])
+        duration = knownSeconds(queue[saved.index])
         resumeAtOnFirstPlay = saved.time
         updateLockScreen()
         var toWarm: [Track] = [saved.queue[saved.index]]

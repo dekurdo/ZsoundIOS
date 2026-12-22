@@ -1,11 +1,11 @@
 // Zsound iOS: maison yt-dlp-inspired audio extraction layer (Foundation-only for macOS parser-check parity).
 // Resolves native bestaudio streams directly without transcoding, with bounded TTL cache & request coalescing.
 import Foundation
+import os
 
 actor ZsoundAudioExtractor {
     static let shared = ZsoundAudioExtractor()
 
-    static let iosMusicUserAgent = "com.google.ios.youtubemusic/8.10.52 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
     static let producerUserAgent = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
     static let androidVRUserAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
     static let iosUserAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
@@ -45,26 +45,28 @@ actor ZsoundAudioExtractor {
         }
     }
 
+    /// IOS_PRODUCER comes first: its addresses really play. The two others answer "OK", but their audio is often
+    /// refused (403) once opened, so they are only used after [opens] has checked them.
     private static let clientProfiles: [ClientProfile] = [
-        ClientProfile(
-            id: "26",
-            name: "IOS_MUSIC",
-            version: "8.10.52",
-            userAgent: iosMusicUserAgent,
-            deviceMake: "Apple",
-            deviceModel: "iPhone16,2",
-            osName: "iPhone",
-            osVersion: "18.3.2.22D82",
-            androidSdkVersion: nil,
-            origin: "https://music.youtube.com",
-            host: "https://music.youtube.com",
-            sendsVisitorData: false
-        ),
         ClientProfile(
             id: "92",
             name: "IOS_PRODUCER",
             version: "0.147.945",
             userAgent: producerUserAgent,
+            deviceMake: "Apple",
+            deviceModel: "iPhone16,2",
+            osName: "iPhone",
+            osVersion: "18.3.2.22D82",
+            androidSdkVersion: nil,
+            origin: "https://www.youtube.com",
+            host: "https://www.youtube.com",
+            sendsVisitorData: false
+        ),
+        ClientProfile(
+            id: "5",
+            name: "IOS",
+            version: "20.10.4",
+            userAgent: iosUserAgent,
             deviceMake: "Apple",
             deviceModel: "iPhone16,2",
             osName: "iPhone",
@@ -87,20 +89,6 @@ actor ZsoundAudioExtractor {
             origin: "https://www.youtube.com",
             host: "https://www.youtube.com",
             sendsVisitorData: true
-        ),
-        ClientProfile(
-            id: "5",
-            name: "IOS",
-            version: "20.10.4",
-            userAgent: iosUserAgent,
-            deviceMake: "Apple",
-            deviceModel: "iPhone16,2",
-            osName: "iPhone",
-            osVersion: "18.3.2.22D82",
-            androidSdkVersion: nil,
-            origin: "https://www.youtube.com",
-            host: "https://www.youtube.com",
-            sendsVisitorData: false
         ),
     ]
 
@@ -131,6 +119,8 @@ actor ZsoundAudioExtractor {
     private var officialLookups: [String: Task<ResolvedStream?, Never>] = [:]
     private var inFlight: [String: Task<ResolvedStream, Error>] = [:]
     private var visitorData: String?
+    private var verifyUntil = Date.distantPast
+    private static let log = Logger(subsystem: "app.zsound", category: "Extractor")
     private var diskCacheLoaded = false
     private var saveDiskTask: Task<Void, Never>?
     private let diskCacheURL: URL = {
@@ -162,6 +152,15 @@ actor ZsoundAudioExtractor {
         diskCacheLoaded = true
     }
 
+    /// A player could not open an address (403, 410): the others come from the same network or client, so all are
+    /// dropped and every client is checked for real during the next half hour.
+    func onRefused() {
+        loadDiskCacheIfNeeded()
+        verifyUntil = Date().addingTimeInterval(1800)
+        streamCache.removeAll()
+        scheduleSaveDiskCache()
+    }
+
     func evict(videoId: String) {
         loadDiskCacheIfNeeded()
         streamCache.removeValue(forKey: videoId)
@@ -170,7 +169,7 @@ actor ZsoundAudioExtractor {
     }
 
     /// Audio of [track]: its official song when YouTube Music has one. [urgent] (the user is waiting) gives a slow
-    /// lookup 0.8 s after the track's own stream is ready, then plays that one; the answer is kept for next time.
+    /// lookup 0.8 s (2 s for a clip) after the track's own stream is ready, then plays that one; the answer is kept.
     func resolve(track: Track, bypassCache: Bool = false, urgent: Bool = false) async throws -> ResolvedStream {
         if let known = ZSOfficialAudio.ref(for: track.id) {
             return try await resolve(videoId: known.id, bypassCache: bypassCache)
@@ -178,7 +177,7 @@ actor ZsoundAudioExtractor {
         // Unstructured on purpose: a clip's own stream must never hold back its official song.
         let own = Task { try await self.resolve(videoId: track.id, bypassCache: bypassCache) }
         let lookup = officialLookup(for: track, own: own)
-        let official = urgent ? await Self.firstAnswer(lookup, own: own, grace: 0.8) : await lookup.value
+        let official = urgent ? await Self.firstAnswer(lookup, own: own, grace: AudioVersionFilter.isExplicitClip(track) ? 2 : 0.8) : await lookup.value
         if let official { return official }
         return try await own.value
     }
@@ -196,13 +195,10 @@ actor ZsoundAudioExtractor {
 
     /// Official song's stream, or nil when the track's own audio is the right one (or nothing better exists).
     private func findOfficial(for track: Track, own: Task<ResolvedStream, Error>) async -> ResolvedStream? {
-        var song = await YouTube.officialSong(for: track.id)
+        var song = await YouTube.officialVersion(of: track)
         if song?.id == track.id {
             ZSOfficialAudio.remember(track.id, id: track.id, seconds: 0, track: song)
             return nil
-        }
-        if song == nil, AudioVersionFilter.isExplicitClip(track) {
-            song = await YouTube.findStudioVersion(for: track)
         }
         if song == nil {
             // No pairing known and longer than the song itself: look for the official audio of the same length.
@@ -255,8 +251,9 @@ actor ZsoundAudioExtractor {
 
         let currentVisitor = self.visitorData
         let sess = self.session
+        let verifiesAll = Date() < verifyUntil
         let task = Task<ResolvedStream, Error> {
-            try await Self.fetchBestNativeStream(videoId: videoId, visitorData: currentVisitor, session: sess)
+            try await Self.fetchBestNativeStream(videoId: videoId, visitorData: currentVisitor, session: sess, verifiesAll: verifiesAll)
         }
         inFlight[videoId] = task
         defer { inFlight.removeValue(forKey: videoId) }
@@ -366,13 +363,14 @@ actor ZsoundAudioExtractor {
     private static func fetchBestNativeStream(
         videoId: String,
         visitorData: String?,
-        session: URLSession
+        session: URLSession,
+        verifiesAll: Bool
     ) async throws -> ResolvedStream {
         var lastStatus: String?
         var lastReason: String?
-        var bestMerged: ResolvedStream?
+        var networkError: URLError?
 
-        for profile in clientProfiles {
+        for (i, profile) in clientProfiles.enumerated() {
             do {
                 guard let json = try await postPlayer(
                     profile: profile,
@@ -381,44 +379,56 @@ actor ZsoundAudioExtractor {
                     session: session
                 ) else { continue }
                 let parsed = parseAudioStream(from: json, userAgent: profile.userAgent)
-                if let stream = parsed.stream {
-                    let merged = mergeResolvedStreams(bestMerged, stream)
-                    bestMerged = merged
-                    // Stop early once we have native lossless or true high-bitrate (>= 192 kbps) direct audio
-                    if merged.formats.contains(where: { !$0.isHLS && ($0.isLossless || $0.kbps >= 192) }) {
-                        return merged
-                    }
-                } else {
+                guard let stream = parsed.stream else {
                     lastStatus = parsed.status
                     lastReason = parsed.reason
+                    continue
                 }
+                if i > 0 || verifiesAll, await !opens(stream, client: profile.name, session: session) {
+                    networkError = URLError(.badServerResponse)
+                    continue
+                }
+                Self.log.notice("Source \(profile.name, privacy: .public), \(stream.formats.count) formats")
+                // If only HLS manifest was returned, try expanding highest-bitrate audio variant
+                if stream.formats.allSatisfy(\.isHLS), let hls = stream.formats.first {
+                    let extra = await parseHLSAudioVariants(from: hls.url, userAgent: hls.userAgent, durationSeconds: stream.durationSeconds, session: session)
+                    if !extra.isEmpty {
+                        return ResolvedStream(
+                            formats: extra,
+                            loudnessDb: stream.loudnessDb,
+                            expiresAt: stream.expiresAt,
+                            durationSeconds: stream.durationSeconds
+                        )
+                    }
+                }
+                return stream
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                networkError = error as? URLError
                 lastReason = error.localizedDescription
             }
         }
 
-        if let bestMerged {
-            // If only HLS manifest was returned, try expanding highest-bitrate audio variant
-            if bestMerged.formats.allSatisfy(\.isHLS), let hls = bestMerged.formats.first {
-                let extra = await parseHLSAudioVariants(from: hls.url, userAgent: hls.userAgent, durationSeconds: bestMerged.durationSeconds, session: session)
-                if !extra.isEmpty {
-                    return ResolvedStream(
-                        formats: extra,
-                        loudnessDb: bestMerged.loudnessDb,
-                        expiresAt: bestMerged.expiresAt,
-                        durationSeconds: bestMerged.durationSeconds
-                    )
-                }
-            }
-            return bestMerged
-        }
-
+        // The player retries by itself after a URLError; the other errors are final.
+        if let networkError { throw networkError }
         if lastStatus == "LOGIN_REQUIRED" {
             throw Failure("Limite temporaire anti-bot détectée sur cette connexion. Passe en 4G/5G ou réessaie dans un instant.")
         }
         throw Failure("Flux indisponible : \(lastReason ?? "source non accessible")")
+    }
+
+    /// Opens the audio like the player does: a request for two bytes is accepted even when playback is refused.
+    private static func opens(_ stream: ResolvedStream, client: String, session: URLSession) async -> Bool {
+        guard let format = stream.formats.first(where: { !$0.isHLS }) else { return true }
+        var req = URLRequest(url: format.url)
+        req.setValue(format.userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("bytes=0-", forHTTPHeaderField: "Range")
+        guard let (bytes, response) = try? await session.bytes(for: req) else { return true }
+        bytes.task.cancel()
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code >= 400 { Self.log.error("Source \(client, privacy: .public) refused: HTTP \(code)") }
+        return code < 400
     }
 
     private static func postPlayer(
@@ -583,34 +593,6 @@ actor ZsoundAudioExtractor {
             ))
         }
         return out
-    }
-
-    nonisolated static func mergeResolvedStreams(_ base: ResolvedStream?, _ extra: ResolvedStream) -> ResolvedStream {
-        guard let base else { return extra }
-        var byItag: [Int: AudioFormat] = [:]
-        for f in base.formats + extra.formats {
-            if let cur = byItag[f.itag] {
-                if (f.isLossless && !cur.isLossless)
-                    || f.kbps > cur.kbps
-                    || (f.kbps == cur.kbps && f.sampleRate > cur.sampleRate) {
-                    byItag[f.itag] = f
-                }
-            } else {
-                byItag[f.itag] = f
-            }
-        }
-        let sorted = byItag.values.sorted { lhs, rhs in
-            if lhs.isLossless != rhs.isLossless { return lhs.isLossless }
-            if lhs.isHLS != rhs.isHLS { return !lhs.isHLS }
-            if lhs.kbps != rhs.kbps { return lhs.kbps > rhs.kbps }
-            return lhs.sampleRate > rhs.sampleRate
-        }
-        return ResolvedStream(
-            formats: sorted,
-            loudnessDb: base.loudnessDb ?? extra.loudnessDb,
-            expiresAt: min(base.expiresAt, extra.expiresAt),
-            durationSeconds: base.durationSeconds ?? extra.durationSeconds
-        )
     }
 
     /// Selects the highest-quality native stream (`bestaudio`) without ever transcoding.

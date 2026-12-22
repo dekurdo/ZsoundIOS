@@ -237,10 +237,7 @@ final class OfflineStore: ObservableObject {
             if let known = ZSOfficialAudio.ref(for: tid) {
                 streamTid = known.id
             } else {
-                song = await YouTube.officialSong(for: tid)
-                if song == nil, AudioVersionFilter.isExplicitClip(track) {
-                    song = await YouTube.findStudioVersion(for: track)
-                }
+                song = await YouTube.officialVersion(of: track)
                 streamTid = song?.id ?? tid
             }
             let resolved = try await YouTube.resolveAudio(streamTid)
@@ -275,6 +272,8 @@ final class OfflineStore: ObservableObject {
             var req = URLRequest(url: fmt.url)
             req.timeoutInterval = 45
             req.setValue(fmt.userAgent.isEmpty ? YouTube.producerUserAgent : fmt.userAgent, forHTTPHeaderField: "User-Agent")
+            // Without it YouTube slows the file down to its playback speed.
+            req.setValue("bytes=0-", forHTTPHeaderField: "Range")
 
             let (bytesStream, response) = try await URLSession.shared.bytes(for: req)
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
@@ -335,22 +334,24 @@ final class OfflineStore: ObservableObject {
 
             activeProgress[tid] = 0.94
 
+            // The file is the official song: so are its title, cover and length.
+            let shown = ZSOfficialAudio.display(track)
             // Download artwork & lyrics in parallel
-            async let coverResult = downloadCover(for: track, safeId: safeId)
-            async let lyricsResult = downloadLyrics(for: track, safeId: safeId)
+            async let coverResult = downloadCover(for: shown, safeId: safeId)
+            async let lyricsResult = downloadLyrics(for: shown, safeId: safeId)
             let (coverName, coverBytes) = await coverResult
             let (lyricsName, lyricsBytes) = await lyricsResult
 
             let resolvedTrack = Track(
-                id: track.id,
-                title: track.title,
-                artist: track.artist,
-                artistId: track.artistId,
-                artists: track.artists,
-                album: track.album,
-                albumId: track.albumId,
-                seconds: track.seconds > 0 ? track.seconds : Int((fmt.durationSeconds ?? resolved.durationSeconds ?? 0).rounded()),
-                thumbnail: track.thumbnail
+                id: shown.id,
+                title: shown.title,
+                artist: shown.artist,
+                artistId: shown.artistId,
+                artists: shown.artists,
+                album: shown.album,
+                albumId: shown.albumId,
+                seconds: shown.seconds > 0 ? shown.seconds : Int((fmt.durationSeconds ?? resolved.durationSeconds ?? 0).rounded()),
+                thumbnail: shown.thumbnail
             )
 
             let entry = OfflineTrackEntry(
@@ -385,6 +386,42 @@ final class OfflineStore: ObservableObject {
             lastErrorMessage = error.localizedDescription
             onStatus?(error.localizedDescription)
             return false
+        }
+    }
+
+    /// Official title, artists and cover on earlier downloads; the audio file and its length stay as they are.
+    func applyOfficialMetadata() async {
+        for entry in entries {
+            let old = entry.track
+            let shown = ZSOfficialAudio.display(old, keepsLength: true)
+            guard shown != old else { continue }
+            var cover: (name: String?, bytes: Int64) = (entry.coverFileName, entry.coverBytes)
+            if shown.thumbnail != old.thumbnail {
+                let new = await downloadCover(for: shown, safeId: safeFileId(old.id))
+                guard new.0 != nil else { continue } // no network: next launch
+                cover = (new.0, new.1)
+            }
+            guard let i = entries.firstIndex(where: { $0.id == old.id }) else { continue } // deleted meanwhile
+            let updated = OfflineTrackEntry(
+                track: shown,
+                audioFileName: entry.audioFileName,
+                coverFileName: cover.name,
+                lyricsFileName: entry.lyricsFileName,
+                codec: entry.codec,
+                kbps: entry.kbps,
+                sampleRate: entry.sampleRate,
+                qualityRaw: entry.qualityRaw,
+                audioBytes: entry.audioBytes,
+                coverBytes: cover.bytes,
+                lyricsBytes: entry.lyricsBytes,
+                downloadedAt: entry.downloadedAt,
+                bitDepth: entry.bitDepth
+            )
+            entries[i] = updated
+            entryById[old.id] = updated
+            registerCovers(for: updated)
+            recalcTotalBytes()
+            saveIndex()
         }
     }
 

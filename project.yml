@@ -24,7 +24,7 @@ targets:
         CFBundleName: Zsound
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
-        ZsoundDisplayVersion: "0.0.13.2"
+        ZsoundDisplayVersion: "0.0.13.3"
         CADisableMinimumFrameDurationOnPhone: true
         ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true

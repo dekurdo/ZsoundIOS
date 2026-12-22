@@ -727,6 +727,50 @@ final class LibraryStore: ObservableObject {
 
     // MARK: - Likes & Saved Collections
 
+    /// Gives saved tracks the official title, artists, square cover and length known by [ZSOfficialAudio], then merges
+    /// the ones that turn out to be the same song. Downloaded files ([downloaded]) keep their own length.
+    private func applyOfficialMetadata(downloaded: Set<String>) async {
+        let (oldLikes, oldRecents, oldPlaylists) = (likes, recents, playlists)
+        let new = await Task.detached(priority: .utility) { () -> (likes: [Track], recents: [Track], playlists: [LocalPlaylist]) in
+            func refresh(_ tracks: [Track]) -> [Track] {
+                AudioVersionFilter.newSongs(tracks.map { ZSOfficialAudio.display($0, keepsLength: downloaded.contains($0.id)) })
+            }
+            return (refresh(oldLikes), refresh(oldRecents), oldPlaylists.map { playlist in
+                var copy = playlist
+                copy.tracks = refresh(playlist.tracks)
+                return copy
+            })
+        }.value
+        var changed = false
+        // Lists edited meanwhile are left for the next launch.
+        if likes == oldLikes, new.likes != oldLikes { likes = new.likes; changed = true }
+        if recents == oldRecents, new.recents != oldRecents { recents = new.recents; changed = true }
+        if playlists == oldPlaylists, new.playlists != oldPlaylists { playlists = new.playlists; changed = true }
+        guard changed else { return }
+        dataVersion += 1
+        scheduleSave()
+    }
+
+    /// Saved clips get their official title, cover and length, a few dozen per launch so nothing else slows down.
+    func refreshSavedMetadata(offline: OfflineStore) async {
+        try? await Task.sleep(nanoseconds: 8_000_000_000)
+        await applyOfficialMetadata(downloaded: Set(offline.tracks.map(\.id)))
+        guard !offlineMode else { return }
+        var seen = Set<String>()
+        let clips = (likes + playlists.flatMap(\.tracks) + recents + offline.tracks)
+            .filter { seen.insert($0.id).inserted && AudioVersionFilter.isExplicitClip($0) && ZSOfficialAudio.ref(for: $0.id) == nil }
+            .shuffled() // a clip without official song must not hold back the others at every launch
+            .prefix(40)
+        for clip in clips {
+            if let song = await YouTube.officialVersion(of: clip) {
+                ZSOfficialAudio.remember(clip.id, id: song.id, seconds: song.id == clip.id ? 0 : Double(song.seconds), track: song)
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        await applyOfficialMetadata(downloaded: Set(offline.tracks.map(\.id)))
+        await offline.applyOfficialMetadata()
+    }
+
     func isLiked(_ trackId: String) -> Bool {
         likes.contains { $0.id == trackId }
     }
@@ -1054,8 +1098,7 @@ final class LibraryStore: ObservableObject {
     func importPlaylist(name: String, tracks: [Track]) -> LocalPlaylist {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalTitle = clean.isEmpty ? "Playlist importée" : clean
-        var seen = Set<String>()
-        let uniqueTracks = tracks.filter { seen.insert($0.id).inserted }
+        let uniqueTracks = AudioVersionFilter.newSongs(tracks)
         let pl = LocalPlaylist(
             id: "zs-\(UUID().uuidString.prefix(8))",
             title: finalTitle,
@@ -1108,7 +1151,7 @@ final class LibraryStore: ObservableObject {
     @discardableResult
     func addTrack(_ track: Track, to playlistId: String) -> Bool {
         guard let idx = playlists.firstIndex(where: { $0.id == playlistId }) else { return false }
-        if playlists[idx].tracks.contains(where: { $0.id == track.id }) { return false }
+        if playlists[idx].tracks.contains(where: { AudioVersionFilter.isSameSong($0, track) }) { return false }
         playlists[idx].tracks.append(track)
         dataVersion += 1
         scheduleSave()

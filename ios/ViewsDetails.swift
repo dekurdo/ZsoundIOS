@@ -308,6 +308,8 @@ struct TrackRowView: View {
     @EnvironmentObject private var offline: OfflineStore
     @EnvironmentObject private var nav: NavigationCoordinator
 
+    @State private var swipe = SwipeState()
+
     private var isCurrent: Bool { player.current?.id == track.id }
 
     var body: some View {
@@ -324,7 +326,9 @@ struct TrackRowView: View {
                 isDownloaded: isOffline,
                 palette: p,
                 onPrewarm: { player.prewarmTouchDown(track) },
-                onPlay: onPlay
+                onPlay: { [swipe] in
+                    if Date() >= swipe.ignoresTapsUntil { onPlay() }
+                }
             )
             .equatable()
 
@@ -343,7 +347,7 @@ struct TrackRowView: View {
             .accessibilityLabel("Options pour \(track.title)")
         }
         .padding(.trailing, 10)
-        .modifier(SwipeToQueueModifier(tint: p.accent) { player.addToQueue(track) })
+        .modifier(SwipeToQueueModifier(tint: p.accent, state: swipe) { player.addToQueue(track) })
         .contextMenu {
             Button {
                 let liked = library.toggleLike(track)
@@ -395,12 +399,19 @@ struct TrackRowView: View {
     }
 }
 
+/// Shared by a row and its swipe: a tap is ignored during a drag and 300 ms after it, so a swipe never starts the track.
+private final class SwipeState {
+    var ignoresTapsUntil = Date.distantPast
+}
+
 /// Swipe a track row to the right to add it to the queue. A horizontal drag is locked in early, so vertical
 /// scrolling is never blocked; only the dragged row moves, the rest of the list stays still.
 private struct SwipeToQueueModifier: ViewModifier {
     let tint: Color
+    let state: SwipeState
     let onQueue: () -> Void
 
+    @GestureState private var dragging = false
     @State private var offset: CGFloat = 0
     @State private var horizontal: Bool?
     private let threshold: CGFloat = 76
@@ -425,7 +436,9 @@ private struct SwipeToQueueModifier: ViewModifier {
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 18)
+                    .updating($dragging) { _, active, _ in active = true }
                     .onChanged { value in
+                        state.ignoresTapsUntil = .distantFuture
                         if horizontal == nil {
                             horizontal = value.translation.width > 0 && abs(value.translation.width) > abs(value.translation.height) * 1.4
                         }
@@ -436,12 +449,21 @@ private struct SwipeToQueueModifier: ViewModifier {
                     }
                     .onEnded { _ in
                         let fire = horizontal == true && offset >= threshold
-                        horizontal = nil
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { offset = 0 }
+                        finish()
                         if fire { onQueue() }
                     }
             )
+            .onChange(of: dragging) { active in
+                // Also reached when the system cancels the drag (scroll, call), which skips onEnded.
+                if !active { DispatchQueue.main.async { finish() } }
+            }
             .accessibilityAction(named: "Ajouter à la file d'attente", onQueue)
+    }
+
+    private func finish() {
+        state.ignoresTapsUntil = Date().addingTimeInterval(0.3)
+        horizontal = nil
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { offset = 0 }
     }
 }
 

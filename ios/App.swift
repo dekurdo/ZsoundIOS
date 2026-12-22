@@ -263,6 +263,7 @@ struct ZsoundApp: App {
         lib.attachManifestProvider { [weak off] in off?.tracks ?? [] }
         let rad = ReleaseRadarStore()
         let eng = PlayerEngine(library: lib, offline: off)
+        Task { await lib.refreshSavedMetadata(offline: off) }
         let coord = NavigationCoordinator()
         _theme = StateObject(wrappedValue: tm)
         _library = StateObject(wrappedValue: lib)

@@ -180,7 +180,7 @@ actor ZsoundAudioDiskCache {
         let safeName = Self.sanitizedFileName(trackId: trackId, codec: format.codec)
         let destURL = baseDir.appendingPathComponent(safeName)
         let partURL = baseDir.appendingPathComponent("\(safeName).part")
-        let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent
+        let ua = format.userAgent.isEmpty ? ZsoundAudioExtractor.producerUserAgent : format.userAgent
         let sess = self.session
         let formatURL = format.url
         let codec = format.codec
@@ -196,6 +196,8 @@ actor ZsoundAudioDiskCache {
             var req = URLRequest(url: formatURL)
             req.setValue(ua, forHTTPHeaderField: "User-Agent")
             req.setValue("*/*", forHTTPHeaderField: "Accept")
+            // Without it YouTube slows the file down to its playback speed.
+            req.setValue("bytes=0-", forHTTPHeaderField: "Range")
             guard !Task.isCancelled else { return }
             do {
                 let (tempURL, resp) = try await sess.download(for: req)
@@ -499,7 +501,7 @@ final class ZSAudioResourceLoaderDelegate: NSObject, AVAssetResourceLoaderDelega
     private func startDownload(at offset: Int) {
         guard !closed, let session else { return }
         var req = URLRequest(url: format.url)
-        req.setValue(format.userAgent.isEmpty ? ZsoundAudioExtractor.iosMusicUserAgent : format.userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue(format.userAgent.isEmpty ? ZsoundAudioExtractor.producerUserAgent : format.userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("*/*", forHTTPHeaderField: "Accept")
         req.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
         let task = session.dataTask(with: req)
