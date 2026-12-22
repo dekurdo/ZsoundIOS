@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.13.3",
+          "buildVersion": "25",
+          "date": "2026-12-22",
+          "localizedDescription": "- Lecture plus fiable : les adresses audio refusées par YouTube ne sont plus utilisées, et un nouvel essai part aussitôt.\n- Vraies durées, titres et pochettes des sons officiels à la place de ceux des clips, y compris dans tes likes et playlists.\n- Glisser un titre vers la droite l'ajoute à la file d'attente sans jamais le lancer.\n- File d'attente : poignée à droite pour déplacer un titre, croix pour le retirer, et tes ajouts restent en premier même en aléatoire.\n- Un même son n'apparaît plus en double dans la file, les mix et les playlists.\n- Téléchargements et mise en cache plus rapides.",
+          "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.3/Zsound.ipa",
+          "size": 3557899,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.0.13.2",
           "buildVersion": "24",
           "date": "2026-12-21",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.1/Zsound.ipa",
           "size": 3159470,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.10",
-          "buildVersion": "10",
-          "date": "2026-12-17",
-          "localizedDescription": "Zsound v0.0.10 : pages artistes complètes (bannière OLED, dernière sortie NOUVEAU, filtres Albums/Singles/Feats, vue chronologique par année, crédits cliquables et Mix Artiste), Radar des sorties du vendredi (avec notification locale optionnelle), recherche instantanée 150 ms (Meilleur résultat avec Play direct, filtre Feats, suppression au swipe), et importation/exportation complète de playlists (liens Spotify/Apple Music/Deezer + fichiers CSV/M3U/JSON).",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10/Zsound.ipa",
-          "size": 3089532,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.13.2",
-      "versionDate": "2026-12-21",
-      "versionDescription": "- Enchaînement sans coupure entre les titres (fondu enchaîné à 0).\n- Démarrage plus rapide : le titre suivant est préchargé, et la version officielle de chaque clip est mémorisée sur l'appareil.\n- Fin de morceau plus précise : le silence en fin de piste est passé, et le compteur arrive à 0:00.\n- Vrais titres, artistes et pochettes carrées officielles à la place de ceux des clips dans le lecteur.\n- Versions slowed, sped up, nightcore et karaoké retirées de la recherche, sauf si tu les demandes.\n- Corrigé : attente inutile au lancement d'un clip, durée erronée ou son mélangé après une lecture depuis le cache.",
-      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.2/Zsound.ipa",
-      "size": 3538357
+      "version": "0.0.13.3",
+      "versionDate": "2026-12-22",
+      "versionDescription": "- Lecture plus fiable : les adresses audio refusées par YouTube ne sont plus utilisées, et un nouvel essai part aussitôt.\n- Vraies durées, titres et pochettes des sons officiels à la place de ceux des clips, y compris dans tes likes et playlists.\n- Glisser un titre vers la droite l'ajoute à la file d'attente sans jamais le lancer.\n- File d'attente : poignée à droite pour déplacer un titre, croix pour le retirer, et tes ajouts restent en premier même en aléatoire.\n- Un même son n'apparaît plus en double dans la file, les mix et les playlists.\n- Téléchargements et mise en cache plus rapides.",
+      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.3/Zsound.ipa",
+      "size": 3557899
     }
   ],
   "news": []
