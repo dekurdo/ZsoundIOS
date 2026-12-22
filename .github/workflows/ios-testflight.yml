@@ -6,7 +6,7 @@ on:
       runner:
         description: 'Mac (xcode-27 = SDK iOS 27, souvent indisponible)'
         type: choice
-        options: [macos-26-intel, xcode-27]
+        options: [macos-26-intel, xcode-27, macos-26, macos-15, macos-15-intel]
         default: macos-26-intel
       version:
         description: 'Version marketing (ex: 0.0.2, vide = Info.plist)'
@@ -22,6 +22,10 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }} # GitHub often has no free ARM Mac (runner-images issue 15291); Intel ones are spared
     steps:
       - uses: actions/checkout@v4
+
+      - name: Use Xcode 26 on macOS 15 (its default is Xcode 16)
+        if: startsWith(inputs.runner, 'macos-15')
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
 
       - name: Verify iOS SDK
         run: |
