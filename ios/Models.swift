@@ -303,6 +303,12 @@ struct Track: Identifiable, Codable, Hashable, Sendable {
         return names.isEmpty ? artist : names.joined(separator: ", ")
     }
 
+    /// Clean display title without `(avec ...)`, `(feat. ...)`, `(Official Audio/Video)`, `- Topic`, etc.
+    /// Keeps raw `title` intact internally for audio resolution and featuring extraction.
+    var displayTitle: String {
+        AudioVersionFilter.cleanTrackTitle(title)
+    }
+
     static func == (lhs: Track, rhs: Track) -> Bool {
         lhs.id == rhs.id
             && lhs.title == rhs.title
@@ -345,10 +351,11 @@ enum AudioVersionFilter {
     )
 
     private static let versionRegex = try? NSRegularExpression(
-        pattern: "\\b(?:slowed|reverb|sped\\s?up|speed\\s?up|nightcore|8d|bass\\s?boosted|karaoke|live|remix|acoustic|acoustique|instrumental|cover)\\b"
+        pattern: "\\b(?:slowed|reverb|sped\\s?up|speed\\s?up|nightcore|8d|bass\\s?boosted|karaoke|live|concert|remix|acoustic|acoustique|instrumental|cover|mashup|lyrics?|paroles)\\b"
     )
     private static let alteredTags: Set<String> = [
         "slowed", "reverb", "spedup", "speedup", "nightcore", "8d", "bassboosted", "karaoke",
+        "live", "concert", "remix", "instrumental", "cover", "mashup", "lyric", "lyrics", "paroles",
     ]
 
     /// Markers of another version of a song (slowed, live, remix...): two tracks are the same recording only with the same ones.
@@ -406,6 +413,47 @@ enum AudioVersionFilter {
         return out
             .replacingOccurrences(of: "  ", with: " ")
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-|")))
+    }
+
+    private static let bracketFeatRegex = try? NSRegularExpression(
+        pattern: "\\s*[(\\[]\\s*(?:avec|with|featuring|feat\\.?|ft\\.?)\\s+[^)\\]]*[)\\]]",
+        options: [.caseInsensitive]
+    )
+
+    private static let trailingFeatRegex = try? NSRegularExpression(
+        pattern: "\\s+(?:featuring|feat\\.?|ft\\.?)\\s+.*$",
+        options: [.caseInsensitive]
+    )
+
+    private static let topicSuffixRegex = try? NSRegularExpression(
+        pattern: "\\s*[-–—]\\s*topic\\s*$",
+        options: [.caseInsensitive]
+    )
+
+    private static let emptyBracketsRegex = try? NSRegularExpression(
+        pattern: "\\s*(?:\\(\\s*\\)|\\[\\s*\\])"
+    )
+
+    private static let multiSpaceRegex = try? NSRegularExpression(
+        pattern: "\\s{2,}"
+    )
+
+    /// Centralized display cleaner for all UI surfaces & Lock Screen.
+    /// Removes featuring clauses (`(avec ...)`, `[avec ...]`, `(feat. ...)`, `(ft. ...)`, `(with ...)`, trailing `feat./ft.`),
+    /// video/audio tags, and `- Topic` while leaving titles like `"Danse avec moi"` untouched.
+    static func cleanTrackTitle(_ title: String) -> String {
+        var out = cleanTitle(title)
+        for rx in [bracketFeatRegex, trailingFeatRegex, topicSuffixRegex, emptyBracketsRegex] {
+            if let rx {
+                out = rx.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: "")
+            }
+        }
+        if let ms = multiSpaceRegex {
+            out = ms.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: " ")
+        }
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—|•"))
+        let cleaned = out.trimmingCharacters(in: trimSet)
+        return cleaned.isEmpty ? title.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
     }
 
     private static let featRegex = try? NSRegularExpression(
@@ -1739,7 +1787,43 @@ enum ZSTrackDuration {
     }
 
     /// Seconds of difference still considered the same recording.
-    static let officialLengthTolerance: Double = 4.0
+    static let officialLengthTolerance: Double = 6.0
+}
+
+enum OfficialTrackResolver {
+    static let maxDurationDeltaSeconds: Double = 6.0
+    static let staleDurationDeltaSeconds: Double = 8.0
+
+    static func isSuspiciousCandidate(_ track: Track, query: String? = nil) -> Bool {
+        if AudioVersionFilter.isExplicitClip(track) { return true }
+        if AudioVersionFilter.isVideoThumb(track.thumbnail) && !AudioVersionFilter.isOfficialSquareThumb(track.thumbnail) {
+            return true
+        }
+        if let query, AudioVersionFilter.isUnwantedVersion(track.title, query: query) {
+            return true
+        }
+        if query == nil, AudioVersionFilter.isUnwantedVersion(track.title, query: "") {
+            return true
+        }
+        return false
+    }
+
+    static func matchesOfficialDuration(candidateSeconds: Int, officialSeconds: Int) -> Bool {
+        guard candidateSeconds > 0, officialSeconds > 0 else { return true }
+        return abs(Double(candidateSeconds - officialSeconds)) <= maxDurationDeltaSeconds
+    }
+
+    static func isCacheEntryStale(ref: ZSOfficialAudio.Ref, track: Track) -> Bool {
+        guard let song = ref.track else { return false }
+        if AudioVersionFilter.isExplicitClip(song) { return true }
+        if AudioVersionFilter.isVideoThumb(song.thumbnail) && !AudioVersionFilter.isOfficialSquareThumb(song.thumbnail) {
+            return true
+        }
+        if ref.seconds > 30 && song.seconds > 30 && abs(ref.seconds - Double(song.seconds)) > staleDurationDeltaSeconds {
+            return true
+        }
+        return false
+    }
 }
 
 /// Official song ("Titre") that plays for each track, kept on the device: a known clip needs no lookup at all.
@@ -1804,6 +1888,30 @@ enum ZSOfficialAudio {
         if refs.count >= limit { refs.removeAll() }
         refs[trackId] = value
         UserDefaults.standard.set(try? JSONEncoder().encode(refs), forKey: key)
+    }
+
+    static func remove(for trackId: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard refs.removeValue(forKey: trackId) != nil else { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(refs), forKey: key)
+    }
+
+    @discardableResult
+    static func purgeStale(tracks: [Track]) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        var stale = Set<String>()
+        for track in tracks {
+            if let ref = refs[track.id], OfficialTrackResolver.isCacheEntryStale(ref: ref, track: track) {
+                stale.insert(track.id)
+                refs.removeValue(forKey: track.id)
+            }
+        }
+        if !stale.isEmpty {
+            UserDefaults.standard.set(try? JSONEncoder().encode(refs), forKey: key)
+        }
+        return stale
     }
 
     static func clear() {

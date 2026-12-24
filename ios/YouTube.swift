@@ -1,6 +1,7 @@
 // Zsound iOS: YouTube Music (InnerTube) search, browse, radio, and direct audio stream resolution.
 // Foundation-only so ios/check compiles and verifies parsers on macOS before cross-compiling for iOS.
 import Foundation
+import os
 
 actor VisitorStore {
     private var visitorData: String?
@@ -171,14 +172,17 @@ enum YouTube {
     static let producerUserAgent = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
     static let webUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 
+    private static let log = Logger(subsystem: "app.zsound.proto", category: "Search")
     private static let musicBase = "https://music.youtube.com/youtubei/v1/"
     private static let songsOnlyParams = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+    private static let webClientVersion = "1.20261213.16.00"
     private static let webClient: [String: Any] = [
         "clientName": "WEB_REMIX",
-        "clientVersion": "1.20260707.12.00",
+        "clientVersion": webClientVersion,
         "hl": "fr",
         "gl": "FR",
     ]
+    private static let consentCookie = "SOCS=CAI"
     private static let visitor = VisitorStore()
     private static let responseCache = ResponseCache()
 
@@ -192,6 +196,7 @@ enum YouTube {
         cfg.timeoutIntervalForRequest = 12
         cfg.timeoutIntervalForResource = 20
         cfg.httpMaximumConnectionsPerHost = 6
+        cfg.httpShouldSetCookies = false
         cfg.waitsForConnectivity = false
         return URLSession(configuration: cfg)
     }()
@@ -232,9 +237,25 @@ enum YouTube {
             "User-Agent": webUserAgent,
         ])
 
-        let songsOnly = (try? await songsTask) ?? []
+        let songsOnly: [Track]
+        do {
+            songsOnly = try await songsTask
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            log.error("searchAll songsOnly failed for '\(query, privacy: .public)': \(String(describing: error), privacy: .public)")
+            songsOnly = []
+        }
         let coreSongs = await coreSongsTask
-        let unfiltered = try? await unfilteredTask
+        let unfiltered: Any?
+        do {
+            unfiltered = try await unfilteredTask
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            log.error("searchAll unfiltered failed for '\(query, privacy: .public)': \(String(describing: error), privacy: .public)")
+            unfiltered = nil
+        }
         try Task.checkCancellation()
         if songsOnly.isEmpty && coreSongs.isEmpty && unfiltered == nil {
             throw Failure("Impossible d'effectuer la recherche.")
@@ -271,7 +292,10 @@ enum YouTube {
             combinedSongs.append(contentsOf: topicTracks)
         }
 
-        let rankedSongs = AudioVersionFilter.filterAndRankStudio(combinedSongs, query: query)
+        var rankedSongs = AudioVersionFilter.filterAndRankStudio(combinedSongs, query: query)
+        if rankedSongs.isEmpty && !combinedSongs.isEmpty {
+            rankedSongs = AudioVersionFilter.deduplicateTracks(combinedSongs, query: nil, preserveOrder: true)
+        }
         let res = SearchResults(
             top: parsed.top,
             songs: rankedSongs,
@@ -284,21 +308,33 @@ enum YouTube {
     }
 
     /// Official audio of [track]. With `matchingLength`, the track is not a known clip but its stream runs longer
-    /// than the song: only a version of the song's own length (±4 s) is accepted.
+    /// than the song: only a version of the song's own length (±6 s) is accepted.
     static func findStudioVersion(for track: Track, matchingLength: Bool = false) async -> Track? {
         guard matchingLength || AudioVersionFilter.isExplicitClip(track) else { return nil }
         let cached = await responseCache.getStudioUpgrade(track.id)
         if cached.found { return cached.track }
 
-        let cleanTitle = AudioVersionFilter.cleanTitle(track.title)
+        let cleanTitle = AudioVersionFilter.cleanTrackTitle(track.title)
         let primaryArtist = ArtistParser.splitArtistNames(track.artist).first ?? track.artist
-        let searchQuery = [cleanTitle, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
+        let searchQuery = [primaryArtist, cleanTitle].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !searchQuery.isEmpty else { return nil }
+
         // An empty answer is often a network failure: it is not remembered.
-        guard !searchQuery.isEmpty, let candidates = try? await search(searchQuery), !candidates.isEmpty else { return nil }
-        let best = candidates.first { cand in
+        let songCandidates = (try? await search(searchQuery)) ?? []
+        var best = songCandidates.first { cand in
             AudioVersionFilter.isStudioVersion(cand, of: track)
-                && (!matchingLength || abs(cand.seconds - track.seconds) <= Int(ZSTrackDuration.officialLengthTolerance))
+                && !OfficialTrackResolver.isSuspiciousCandidate(cand, query: nil)
+                && (!matchingLength || OfficialTrackResolver.matchesOfficialDuration(candidateSeconds: cand.seconds, officialSeconds: track.seconds))
         }
+        if best == nil && !AudioVersionFilter.queryWantsVideo(track.title) {
+            let topicCandidates = await searchTopicArtTracks(query: searchQuery)
+            best = topicCandidates.first { cand in
+                AudioVersionFilter.isStudioVersion(cand, of: track)
+                    && !OfficialTrackResolver.isSuspiciousCandidate(cand, query: nil)
+                    && (!matchingLength || OfficialTrackResolver.matchesOfficialDuration(candidateSeconds: cand.seconds, officialSeconds: track.seconds))
+            }
+        }
+        guard !songCandidates.isEmpty || best != nil else { return nil }
         await responseCache.setStudioUpgrade(track.id, best)
         return best
     }
@@ -359,7 +395,7 @@ enum YouTube {
             "context": [
                 "client": [
                     "clientName": "WEB",
-                    "clientVersion": "2.20260707.01.00",
+                    "clientVersion": "2.20261213.01.00",
                     "hl": "fr",
                     "gl": "FR",
                 ]
@@ -943,13 +979,44 @@ enum YouTube {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        if request.value(forHTTPHeaderField: "Cookie") == nil {
+            request.setValue(consentCookie, forHTTPHeaderField: "Cookie")
+        }
+        if request.value(forHTTPHeaderField: "Referer") == nil,
+           let origin = request.value(forHTTPHeaderField: "Origin"),
+           !origin.isEmpty {
+            request.setValue(origin.hasSuffix("/") ? origin : origin + "/", forHTTPHeaderField: "Referer")
+        }
+        if address.contains("music.youtube.com") {
+            if request.value(forHTTPHeaderField: "X-YouTube-Client-Name") == nil {
+                request.setValue("67", forHTTPHeaderField: "X-YouTube-Client-Name")
+            }
+            if request.value(forHTTPHeaderField: "X-YouTube-Client-Version") == nil {
+                request.setValue(webClientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
+            }
+        }
+        if request.value(forHTTPHeaderField: "X-Goog-Visitor-Id") == nil,
+           let vd = await visitor.get(), !vd.isEmpty {
+            request.setValue(vd, forHTTPHeaderField: "X-Goog-Visitor-Id")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw Failure("YouTube HTTP \(code)") }
-        let json = try JSONSerialization.jsonObject(with: data)
+        guard code == 200 else {
+            let snippet = String(data: data.prefix(200), encoding: .utf8) ?? ""
+            log.error("YouTube POST \(url.path, privacy: .public) HTTP \(code): \(snippet, privacy: .public)")
+            throw Failure("YouTube HTTP \(code)")
+        }
+        let json: Any
+        do {
+            json = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            log.error("YouTube JSON decode failed for \(url.path, privacy: .public): \(String(describing: error), privacy: .public)")
+            throw error
+        }
         if let dict = json as? [String: Any],
            let rc = dict["responseContext"] as? [String: Any],
            let vd = rc["visitorData"] as? String {

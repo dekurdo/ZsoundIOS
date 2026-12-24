@@ -1297,7 +1297,7 @@ final class PlayerEngine: ObservableObject {
             playList(
                 Array(list),
                 startAt: 0,
-                source: PlaySource(title: "Hors-ligne · \(track.title)", kind: .downloads, id: track.id),
+                source: PlaySource(title: "Hors-ligne · \(track.displayTitle)", kind: .downloads, id: track.id),
                 shuffle: false
             )
             return
@@ -1313,7 +1313,7 @@ final class PlayerEngine: ObservableObject {
             playList(
                 finalList,
                 startAt: 0,
-                source: PlaySource(title: title ?? "Radio · \(track.title)", kind: .radio, id: track.id),
+                source: PlaySource(title: title ?? "Radio · \(track.displayTitle)", kind: .radio, id: track.id),
                 shuffle: false
             )
         } catch {
@@ -2483,7 +2483,7 @@ final class PlayerEngine: ObservableObject {
             return
         }
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyTitle: track.displayTitle,
             MPMediaItemPropertyArtist: track.artistLine,
             MPMediaItemPropertyPlaybackDuration: duration > 0 ? duration : Double(track.seconds),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,

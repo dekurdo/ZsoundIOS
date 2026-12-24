@@ -243,7 +243,7 @@ struct OfflineDownloadButton: View {
                 player.showToast("Titre supprimé du stockage hors-ligne")
             }
         } message: {
-            Text("\(track.title) sera supprimé de cet appareil.")
+            Text("\(track.displayTitle) sera supprimé de cet appareil.")
         }
     }
 }
@@ -352,7 +352,7 @@ struct TrackRowView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Options pour \(track.title)")
+            .accessibilityLabel("Options pour \(track.displayTitle)")
         }
         .padding(.trailing, 10)
         .modifier(SwipeActionModifier(kind: .queue, state: swipe) { player.addToQueue(track) })
@@ -572,7 +572,7 @@ private struct TrackRowContent: View, Equatable {
                 }
 
                 VStack(alignment: .leading, spacing: 2.5) {
-                    Text(track.title)
+                    Text(track.displayTitle)
                         .font(.system(size: 15.5, weight: isCurrent ? .semibold : .medium))
                         .foregroundColor(isCurrent ? palette.accentLight : palette.textPrimary)
                         .lineLimit(1)
@@ -630,7 +630,7 @@ struct TrackCardView: View {
                         .padding(8)
                     }
                 }
-                Text(track.title)
+                Text(track.displayTitle)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(isCurrent ? p.accentLight : p.textPrimary)
                     .lineLimit(2)
@@ -1963,7 +1963,7 @@ struct TrackActionSheet: View {
                         CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 160), cornerRadius: 8)
                             .frame(width: 54, height: 54)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title)
+                            Text(track.displayTitle)
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundColor(p.textPrimary)
                                 .lineLimit(1)
@@ -2128,8 +2128,8 @@ struct TrackActionSheet: View {
                         if let shareURL = URL(string: "https://music.youtube.com/watch?v=\(track.id)") {
                             ShareLink(
                                 item: shareURL,
-                                subject: Text(track.title),
-                                message: Text("\(track.title) — \(track.artist)")
+                                subject: Text(track.displayTitle),
+                                message: Text("\(track.displayTitle) — \(track.artistLine)")
                             ) {
                                 HStack(spacing: 16) {
                                     Image(systemName: "square.and.arrow.up")
@@ -2204,7 +2204,7 @@ struct ArtistPickerSheet: View {
                         CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 160), cornerRadius: 8)
                             .frame(width: 48, height: 48)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title)
+                            Text(track.displayTitle)
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundColor(p.textPrimary)
                                 .lineLimit(1)
@@ -2306,7 +2306,7 @@ struct ArtistPickerSheet: View {
                             Button {
                                 if let aid = albumIdValue {
                                     Haptics.light()
-                                    nav.openAlbum(id: aid, title: track.album.isEmpty ? track.title : track.album)
+                                    nav.openAlbum(id: aid, title: track.album.isEmpty ? track.displayTitle : track.album)
                                 } else {
                                     player.showToast("Album indisponible pour ce titre")
                                 }
@@ -2315,7 +2315,7 @@ struct ArtistPickerSheet: View {
                                     CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 160), cornerRadius: 8)
                                         .frame(width: 48, height: 48)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(track.album.isEmpty ? track.title : track.album)
+                                        Text(track.album.isEmpty ? track.displayTitle : track.album)
                                             .font(.system(size: 15.5, weight: .semibold))
                                             .foregroundColor(p.textPrimary)
                                             .lineLimit(1)
@@ -2597,7 +2597,7 @@ struct ZSWrappedSheet: View {
                                     CachedAsyncImage(urlString: sizedThumb(entry.track.thumbnail, px: 120), cornerRadius: 6)
                                         .frame(width: 42, height: 42)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(entry.track.title)
+                                        Text(entry.track.displayTitle)
                                             .font(.system(size: 15, weight: .semibold))
                                             .foregroundColor(p.textPrimary)
                                             .lineLimit(1)

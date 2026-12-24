@@ -172,7 +172,11 @@ actor ZsoundAudioExtractor {
     /// lookup 0.8 s (2 s for a clip) after the track's own stream is ready, then plays that one; the answer is kept.
     func resolve(track: Track, bypassCache: Bool = false, urgent: Bool = false) async throws -> ResolvedStream {
         if let known = ZSOfficialAudio.ref(for: track.id) {
-            return try await resolve(videoId: known.id, bypassCache: bypassCache)
+            if OfficialTrackResolver.isCacheEntryStale(ref: known, track: track) {
+                ZSOfficialAudio.remove(for: track.id)
+            } else {
+                return try await resolve(videoId: known.id, bypassCache: bypassCache)
+            }
         }
         // Unstructured on purpose: a clip's own stream must never hold back its official song.
         let own = Task { try await self.resolve(videoId: track.id, bypassCache: bypassCache) }

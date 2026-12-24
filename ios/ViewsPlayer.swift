@@ -164,7 +164,7 @@ struct MiniPlayerBar: View {
                         .frame(width: 40, height: 40)
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(track.title)
+                            Text(track.displayTitle)
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundColor(p.textPrimary)
                                 .lineLimit(1)
@@ -400,7 +400,7 @@ struct FullPlayerView: View {
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 MarqueeText(
-                    text: track.title,
+                    text: track.displayTitle,
                     font: .system(size: 22, weight: .heavy),
                     color: Color(hex: "F5F5F7")
                 )
@@ -1205,7 +1205,7 @@ struct QueueSheetView: View {
                         CachedAsyncImage(urlString: sizedThumb(cur.thumbnail, px: 120), cornerRadius: 7)
                             .frame(width: 48, height: 48)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(cur.title)
+                            Text(cur.displayTitle)
                                 .font(.system(size: 15.5, weight: .semibold))
                                 .foregroundColor(p.accentLight)
                                 .lineLimit(1)
@@ -1336,7 +1336,7 @@ private struct UpcomingRow: View {
                 CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
                     .frame(width: 46, height: 46)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
+                    Text(track.displayTitle)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundColor(p.textPrimary)
                         .lineLimit(1)

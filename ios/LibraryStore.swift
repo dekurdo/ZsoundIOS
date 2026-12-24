@@ -765,9 +765,16 @@ final class LibraryStore: ObservableObject {
         try? await Task.sleep(nanoseconds: 8_000_000_000)
         await applyOfficialMetadata(downloaded: Set(offline.tracks.map(\.id)))
         guard !offlineMode else { return }
+        let allSaved = likes + playlists.flatMap(\.tracks) + recents + offline.tracks
+        let staleIds = ZSOfficialAudio.purgeStale(tracks: allSaved)
         var seen = Set<String>()
-        let clips = (likes + playlists.flatMap(\.tracks) + recents + offline.tracks)
-            .filter { seen.insert($0.id).inserted && AudioVersionFilter.isExplicitClip($0) && ZSOfficialAudio.ref(for: $0.id) == nil }
+        let clips = allSaved
+            .filter {
+                seen.insert($0.id).inserted
+                    && (staleIds.contains($0.id)
+                        || (AudioVersionFilter.isExplicitClip($0) && ZSOfficialAudio.ref(for: $0.id) == nil)
+                        || (AudioVersionFilter.isVideoThumb($0.thumbnail) && !AudioVersionFilter.isOfficialSquareThumb($0.thumbnail) && ZSOfficialAudio.ref(for: $0.id) == nil))
+            }
             .shuffled() // a clip without official song must not hold back the others at every launch
             .prefix(40)
         for clip in clips {

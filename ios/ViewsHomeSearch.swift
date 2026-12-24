@@ -1,4 +1,5 @@
 // Zsound iOS: HomeView (Quick Grid, ZS Mix, Ton mix ZS via ZS Algorithm, Instant Cached Shelves) & SearchView.
+import os
 import SwiftUI
 
 struct HomeView: View {
@@ -407,7 +408,7 @@ struct HomeView: View {
                 Haptics.light()
                 player.playMix(from: t)
             }, onQueue: { player.addToQueue(t) }) {
-                quickTileLabel(t.title, thumbnail: t.thumbnail, isArtist: false, p: p)
+                quickTileLabel(t.displayTitle, thumbnail: t.thumbnail, isArtist: false, p: p)
             }
         }
     }
@@ -875,7 +876,8 @@ struct SearchView: View {
                         player.prewarm(tracks: res.songs, limit: 2)
                     }
                 } catch {
-                    guard !Task.isCancelled else { return }
+                    if Task.isCancelled || Self.isCancellation(error) { return }
+                    Logger(subsystem: "app.zsound.proto", category: "Search").error("Instant search failed for '\(trimmed, privacy: .public)': \(String(describing: error), privacy: .public)")
                     isSearching = false
                     if results == nil {
                         searchError = "Recherche impossible. Vérifie ta connexion."
@@ -926,7 +928,8 @@ struct SearchView: View {
                     player.prewarm(tracks: res.songs, limit: 2)
                 }
             } catch {
-                guard !Task.isCancelled else { return }
+                if Task.isCancelled || Self.isCancellation(error) { return }
+                Logger(subsystem: "app.zsound.proto", category: "Search").error("Search failed for '\(q, privacy: .public)': \(String(describing: error), privacy: .public)")
                 searchError = "Recherche impossible. Vérifie ta connexion."
             }
             if !Task.isCancelled {
@@ -935,6 +938,10 @@ struct SearchView: View {
         }
         searchTask = task
         await task.value
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as NSError).code == NSURLErrorCancelled
     }
 
     @ViewBuilder
@@ -1171,14 +1178,14 @@ struct SearchView: View {
                 Haptics.light()
                 library.recordSearchTrack(track)
                 isFocused = false
-                player.playMix(from: track, title: "Radio · \(track.title)")
+                player.playMix(from: track, title: "Radio · \(track.displayTitle)")
             } label: {
                 HStack(spacing: 12) {
                     CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 140), cornerRadius: 7)
                         .frame(width: 48, height: 48)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title)
+                        Text(track.displayTitle)
                             .font(.system(size: 15.5, weight: .semibold))
                             .foregroundColor(p.textPrimary)
                             .lineLimit(1)
@@ -1394,7 +1401,7 @@ struct SearchView: View {
                             TrackRowView(track: track, index: idx) {
                                 library.recordSearchTrack(track)
                                 isFocused = false
-                                player.playMix(from: track, title: "Radio · \(track.title)")
+                                player.playMix(from: track, title: "Radio · \(track.displayTitle)")
                             }
                         }
                     }
@@ -1436,7 +1443,7 @@ struct SearchView: View {
                     TrackRowView(track: track, index: idx) {
                         library.recordSearchTrack(track)
                         isFocused = false
-                        player.playMix(from: track, title: "Radio · \(track.title)")
+                        player.playMix(from: track, title: "Radio · \(track.displayTitle)")
                     }
                 }
             } else {

@@ -1,6 +1,3 @@
-- Ton pseudo : choisis-le dans le menu du profil ou dans les réglages. Il s'affiche sur l'accueil et suit ta sauvegarde.
-- Interface plus sobre : fonds unis, vraies pochettes à la place des dégradés, moins de décorations.
-- Titres likés, Récents, Playlists et Artistes suivis en un geste depuis l'accueil.
-- File d'attente : balayer un titre vers la gauche le retire, la poignée à droite le déplace.
-- Réseau faible (4G, métro) : plus d'avance chargée pendant l'écoute, et la lecture reprend seule au même endroit.
-- Accueil : glisser un titre de la grille vers la droite l'ajoute à la file d'attente.
+- Recherche réparée : correction du blocage européen sur les requêtes anonymes, gestion propre des annulations lors de la saisie rapide, journalisation détaillée des erreurs et repli automatique si un filtre strict ne renvoie aucun résultat
+- Titres affichés nettoyés partout (Accueil, Recherche, Playlists, File d'attente, Mini-lecteur, Plein écran, Écran verrouillé) : retrait de (avec ...), (feat. ...), (ft. ...), (with ...), (Official Audio/Video), (Clip officiel) et - Topic tout en conservant tous les artistes sur la ligne artiste
+- Résolution officielle renforcée : priorité stricte aux titres studio et pochettes carrées, rejet des clips/live/remix/slowed/reverb/speed up/nightcore/lyrics/karaoke/instrumental/cover/mashup sauf demande explicite, vérification de la durée (±6 s) et réactualisation en arrière-plan des entrées de cache obsolètes
