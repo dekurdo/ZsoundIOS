@@ -1486,7 +1486,7 @@ private struct MoodTileCard: View {
         Button(action: onTap) {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(baseColor.opacity(0.85))
+                    .fill(baseColor.mix(with: Color(hex: "15151C"), by: 0.55))
 
                 HStack {
                     Spacer()

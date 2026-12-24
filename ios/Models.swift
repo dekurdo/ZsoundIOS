@@ -1507,8 +1507,8 @@ enum AppTheme: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var subtitle: String {
         switch self {
-        case .zsound: return "Bleu nuit signature & reflets verre"
-        case .oled: return "Pixels éteints #000000 pour écran OLED"
+        case .zsound: return "Bleu nuit"
+        case .oled: return "Noir total #000000"
         }
     }
 }

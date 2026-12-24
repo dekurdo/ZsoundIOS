@@ -81,6 +81,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
 
+                ScrollViewReader { chips in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(LibraryFilter.allCases) { f in
@@ -109,9 +110,15 @@ struct LibraryView: View {
                                         }
                                     )
                             }
+                            .id(f)
                         }
                     }
                     .padding(.horizontal, 16)
+                }
+                .onAppear { chips.scrollTo(filter, anchor: .center) }
+                .onChange(of: nav.libraryFilter) { f in
+                    withAnimation { chips.scrollTo(f, anchor: .center) }
+                }
                 }
 
                 LazyVStack(spacing: 2) {
@@ -236,8 +243,10 @@ struct LibraryView: View {
                     }
                 }
 
-                if library.playlists.isEmpty && library.saved.isEmpty {
-                    Text("Crée une playlist avec + ou suis des artistes et albums pour les retrouver ici.")
+                if filteredSaved.isEmpty, filter != .downloads, library.playlists.isEmpty || filter == .albums || filter == .artists {
+                    Text(filter == .albums ? "Enregistre un album pour le retrouver ici."
+                        : filter == .artists ? "Suis un artiste depuis sa page pour le retrouver ici."
+                        : "Crée une playlist avec + ou suis des artistes et albums pour les retrouver ici.")
                         .font(.system(size: 14))
                         .foregroundColor(p.textMuted)
                         .multilineTextAlignment(.center)
