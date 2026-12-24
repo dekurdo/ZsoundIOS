@@ -1245,8 +1245,10 @@ struct QueueSheetView: View {
             if !split.manual.isEmpty {
                 Section {
                     ForEach(ZSQueue.rows(split.manual)) { row in
-                        upcomingRow(row.track, qIndex: player.index + 1 + row.offset, p: p) {
-                            player.removeUpcoming(manual: true, at: row.offset)
+                        UpcomingRow(track: row.track, p: p) {
+                            player.playAt(player.index + 1 + row.offset)
+                        } onRemove: {
+                            withAnimation { player.removeUpcoming(manual: true, at: row.offset) }
                         }
                     }
                     .onMove { player.moveUpcoming(manual: true, from: $0, to: $1) }
@@ -1259,7 +1261,7 @@ struct QueueSheetView: View {
                 if split.next.isEmpty && player.isBuildingMix {
                     HStack(spacing: 10) {
                         ProgressView().tint(p.accentLight)
-                        Text("L'algorithme ZS prépare la suite…")
+                        Text("Préparation de la suite…")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(p.accentLight)
                     }
@@ -1271,15 +1273,17 @@ struct QueueSheetView: View {
                         .queueRowStyle()
                 } else {
                     ForEach(ZSQueue.rows(split.next)) { row in
-                        upcomingRow(row.track, qIndex: player.index + 1 + split.manual.count + row.offset, p: p) {
-                            player.removeUpcoming(manual: false, at: row.offset)
+                        UpcomingRow(track: row.track, p: p) {
+                            player.playAt(player.index + 1 + split.manual.count + row.offset)
+                        } onRemove: {
+                            withAnimation { player.removeUpcoming(manual: false, at: row.offset) }
                         }
                     }
                     .onMove { player.moveUpcoming(manual: false, from: $0, to: $1) }
                 }
 
                 if library.autoplay {
-                    Label("Lecture auto : une radio continuera après le dernier titre.", systemImage: "sparkles")
+                    Label("Lecture auto : une radio continuera après le dernier titre.", systemImage: "infinity")
                         .font(.system(size: 13))
                         .foregroundColor(p.accentLight)
                         .padding(.top, 8)
@@ -1313,41 +1317,43 @@ struct QueueSheetView: View {
             .textCase(nil)
     }
 
-    /// One upcoming track: tap to play it now, cross to remove it, handle on the right (drawn by the list) to reorder.
-    private func upcomingRow(_ track: Track, qIndex: Int, p: ZSPalette, onRemove: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                player.playAt(qIndex)
-            } label: {
-                HStack(spacing: 12) {
-                    CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
-                        .frame(width: 46, height: 46)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundColor(p.textPrimary)
-                            .lineLimit(1)
-                        Text(track.artistLine)
-                            .font(.system(size: 12.5))
-                            .foregroundColor(p.textMuted)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+}
 
-            Button(action: onRemove) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(p.textMuted.opacity(0.7))
-                    .frame(width: 36, height: 44)
-                    .contentShape(Rectangle())
+/// One upcoming track: tap to play it now, swipe left to remove it, handle on the right (drawn by the list) to
+/// reorder. The list is always in edit mode for its handles, which turns the system swipe actions off.
+private struct UpcomingRow: View {
+    let track: Track
+    let p: ZSPalette
+    let onPlay: () -> Void
+    let onRemove: () -> Void
+    @State private var swipe = SwipeState()
+
+    var body: some View {
+        Button {
+            if Date() >= swipe.ignoresTapsUntil { onPlay() }
+        } label: {
+            HStack(spacing: 12) {
+                CachedAsyncImage(urlString: sizedThumb(track.thumbnail, px: 120), cornerRadius: 7)
+                    .frame(width: 46, height: 46)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(p.textPrimary)
+                        .lineLimit(1)
+                    Text(track.artistLine)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(p.textMuted)
+                        .lineLimit(1)
+                }
+                Spacer()
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Retirer \(track.title) de la file")
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .modifier(SwipeActionModifier(kind: .remove, state: swipe) {
+            Haptics.light()
+            onRemove()
+        })
         .queueRowStyle()
     }
 }

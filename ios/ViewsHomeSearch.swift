@@ -19,21 +19,15 @@ struct HomeView: View {
     @State private var loadError: String?
 
     private var greeting: String {
-        let h = Calendar.current.component(.hour, from: Date())
-        if h < 5 { return "Bonne nuit" }
-        if h < 12 { return "Bonjour" }
-        if h < 18 { return "Bon après-midi" }
-        return "Bonsoir"
+        ZSPseudo.greeting(hour: Calendar.current.component(.hour, from: Date()), pseudo: library.pseudo)
     }
 
     private enum QuickEntry: Identifiable {
-        case liked
         case collection(CollectionItem)
         case track(Track)
 
         var id: String {
             switch self {
-            case .liked: return "q-liked"
             case .collection(let c): return "q-col-\(c.id)"
             case .track(let t): return "q-trk-\(t.id)"
             }
@@ -42,9 +36,6 @@ struct HomeView: View {
 
     private var quickEntries: [QuickEntry] {
         var out: [QuickEntry] = []
-        if !library.likes.isEmpty {
-            out.append(.liked)
-        }
         for col in library.recentCols {
             if out.count >= 6 { break }
             out.append(.collection(col))
@@ -63,38 +54,33 @@ struct HomeView: View {
 
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
-                // Header: Zsound mark + Greeting + Wrapped shortcut
                 HStack(spacing: 12) {
-                    ZsoundLogoMark(size: 30)
                     Text(greeting)
-                        .font(.system(size: 29, weight: .heavy))
+                        .font(.system(size: 26, weight: .bold))
                         .foregroundColor(p.textPrimary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer()
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
                     Button {
                         Haptics.light()
                         nav.profileDrawerOpen = true
                     } label: {
                         ProfileAvatar(size: 36)
+                            .frame(width: 44, height: 44)
                     }
+                    .buttonStyle(PressScaleStyle())
                     .accessibilityLabel("Profil")
-                    Button {
-                        Haptics.light()
-                        nav.activeSheet = .wrapped
-                    } label: {
-                        Image(systemName: "chart.bar.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(p.accentLight)
-                            .frame(width: 38, height: 38)
-                            .background(p.cardFill)
-                            .clipShape(Circle())
-                            .overlay(Circle().strokeBorder(p.edge, lineWidth: 1))
-                    }
-                    .accessibilityLabel("ZS Wrapped")
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 14)
+                .padding(.top, 10)
+
+                HStack(spacing: 8) {
+                    quickAccess("heart.fill", "Titres likés", p: p) { nav.push(.liked) }
+                    quickAccess("clock.arrow.circlepath", "Récents", p: p) { nav.push(.recents) }
+                    quickAccess("music.note.list", "Playlists", p: p) { nav.openLibrary(.playlists) }
+                    quickAccess("person.fill", "Artistes", p: p) { nav.openLibrary(.artists) }
+                }
+                .padding(.horizontal, 16)
 
                 // First-run welcome card
                 if !library.offlineMode && library.likes.isEmpty && library.recents.isEmpty {
@@ -102,7 +88,7 @@ struct HomeView: View {
                         Text("Bienvenue sur Zsound")
                             .font(.system(size: 18, weight: .bold))
                             .foregroundColor(p.textPrimary)
-                        Text("Recherche tes morceaux préférés, explore les genres et laisse l'algorithme ZS composer tes mix.")
+                        Text("Recherche tes morceaux préférés, explore les genres et retrouve tes mix ici.")
                             .font(.system(size: 14))
                             .foregroundColor(p.textSecondary)
                         Button {
@@ -123,7 +109,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(LinearGradient(colors: [p.accent.opacity(0.35), p.violet.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .fill(p.cardFillStrong)
                     )
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(p.edge, lineWidth: 1))
                     .padding(.horizontal, 16)
@@ -240,31 +226,13 @@ struct HomeView: View {
                                         nav.push(.zsMix(mix))
                                     } label: {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            ZStack(alignment: .bottomLeading) {
-                                                CachedAsyncImage(urlString: sizedThumb(mix.thumbnail, px: 340), cornerRadius: 12)
-                                                    .frame(width: 148, height: 148)
+                                            CachedAsyncImage(urlString: sizedThumb(mix.thumbnail, px: 340), cornerRadius: 8)
+                                                .frame(width: 148, height: 148)
 
-                                                LinearGradient(
-                                                    colors: [.clear, Color(hex: mix.accentHex).opacity(0.92)],
-                                                    startPoint: .top,
-                                                    endPoint: .bottom
-                                                )
-                                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                                                VStack(alignment: .leading) {
-                                                    ZLogoGlyph()
-                                                        .stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
-                                                        .frame(width: 16, height: 16)
-                                                    Spacer()
-                                                    Text(mix.title)
-                                                        .font(.system(size: 18, weight: .heavy))
-                                                        .foregroundColor(.white)
-                                                }
-                                                .padding(11)
-                                            }
-                                            .frame(width: 148, height: 148)
-                                            .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
-
+                                            Text(mix.title)
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundColor(p.textPrimary)
+                                                .lineLimit(1)
                                             Text(mix.subtitle)
                                                 .font(.system(size: 12.5))
                                                 .foregroundColor(p.textMuted)
@@ -399,57 +367,67 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder
-    private func quickTile(_ entry: QuickEntry, p: ZSPalette) -> some View {
+    /// One-tap shortcut under the greeting; the four share the width equally.
+    private func quickAccess(_ icon: String, _ label: String, p: ZSPalette, action: @escaping () -> Void) -> some View {
         Button {
             Haptics.light()
-            switch entry {
-            case .liked:
-                nav.push(.liked)
-            case .collection(let col):
+            action()
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(height: 20)
+                Text(label)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .foregroundColor(p.textPrimary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 62)
+            .background(p.cardFillStrong, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(PressScaleStyle(scale: 0.97))
+    }
+
+    @ViewBuilder
+    private func quickTile(_ entry: QuickEntry, p: ZSPalette) -> some View {
+        switch entry {
+        case .collection(let col):
+            Button {
+                Haptics.light()
                 if col.kind == .artist { nav.push(.artist(id: col.id, name: col.title)) }
                 else { nav.push(.collection(col)) }
-            case .track(let t):
-                player.playMix(from: t)
+            } label: {
+                quickTileLabel(col.zsDisplayTitle, thumbnail: col.thumbnail, isArtist: col.kind == .artist, p: p)
             }
-        } label: {
-            HStack(spacing: 10) {
-                switch entry {
-                case .liked:
-                    ZSCategoryTile(icon: "heart.fill", accentTint: .white, size: 54, cornerRadius: 0, iconSize: 19)
-                case .collection(let col):
-                    CachedAsyncImage(
-                        urlString: sizedThumb(col.thumbnail, px: 140),
-                        cornerRadius: 0,
-                        isCircle: col.kind == .artist
-                    )
-                    .frame(width: col.kind == .artist ? 42 : 54, height: col.kind == .artist ? 42 : 54)
-                    .padding(.leading, col.kind == .artist ? 6 : 0)
-                case .track(let t):
-                    CachedAsyncImage(urlString: sizedThumb(t.thumbnail, px: 140), cornerRadius: 0)
-                        .frame(width: 54, height: 54)
-                }
+            .buttonStyle(PressScaleStyle(scale: 0.97))
+        case .track(let t):
+            QueueableTile(onTap: {
+                Haptics.light()
+                player.playMix(from: t)
+            }, onQueue: { player.addToQueue(t) }) {
+                quickTileLabel(t.title, thumbnail: t.thumbnail, isArtist: false, p: p)
+            }
+        }
+    }
 
-                Text({
-                    switch entry {
-                    case .liked: return "Titres likés"
-                    case .collection(let col): return col.zsDisplayTitle
-                    case .track(let t): return t.title
-                    }
-                }())
+    private func quickTileLabel(_ title: String, thumbnail: String, isArtist: Bool, p: ZSPalette) -> some View {
+        HStack(spacing: 10) {
+            CachedAsyncImage(urlString: sizedThumb(thumbnail, px: 140), cornerRadius: 0, isCircle: isArtist)
+                .frame(width: isArtist ? 42 : 54, height: isArtist ? 42 : 54)
+                .padding(.leading, isArtist ? 6 : 0)
+            Text(title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(p.textPrimary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-
-                Spacer(minLength: 4)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 54)
-            .zsDarkLiquidGlass(cornerRadius: 9)
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Spacer(minLength: 4)
         }
-        .buttonStyle(PressScaleStyle(scale: 0.97))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 54)
+        .background(p.cardFillStrong)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     private func loadHome(force: Bool) async {
@@ -491,9 +469,9 @@ struct HomeView: View {
                 HStack(alignment: .top, spacing: 12) {
                     forYouCard(
                         title: "Découvertes de la semaine",
-                        subtitle: "Pépites personnalisées",
-                        icon: "sparkles",
-                        colors: [Color(hex: "16B8A6"), p.accent]
+                        subtitle: "Nouveautés pour toi",
+                        icon: "star.fill",
+                        cover: library.discoverWeeklyTracks.first?.thumbnail
                     ) {
                         nav.push(.discoverWeekly)
                     }
@@ -501,8 +479,8 @@ struct HomeView: View {
                     forYouCard(
                         title: DayMoment.current().titleFR,
                         subtitle: "Adapté à cette heure",
-                        icon: "sun.max.fill",
-                        colors: [Color(red: 0.28, green: 0.45, blue: 1.0), p.violet]
+                        icon: "clock",
+                        cover: library.momentMixTracks().first?.thumbnail
                     ) {
                         nav.push(.momentMix)
                     }
@@ -512,7 +490,7 @@ struct HomeView: View {
                             title: "En boucle",
                             subtitle: pluralFR(repeatTracks.count, "titre"),
                             icon: "repeat",
-                            colors: [p.accent, Color(red: 0.09, green: 0.20, blue: 0.56)]
+                            cover: repeatTracks.first?.thumbnail
                         ) {
                             nav.push(.onRepeat)
                         }
@@ -523,7 +501,7 @@ struct HomeView: View {
                             title: "Favoris oubliés",
                             subtitle: pluralFR(forgottenTracks.count, "titre"),
                             icon: "clock.arrow.circlepath",
-                            colors: [p.violet.opacity(0.9), Color(red: 0.08, green: 0.12, blue: 0.25)]
+                            cover: forgottenTracks.first?.thumbnail
                         ) {
                             nav.push(.forgotten)
                         }
@@ -538,7 +516,7 @@ struct HomeView: View {
         title: String,
         subtitle: String,
         icon: String,
-        colors: [Color],
+        cover: String?,
         action: @escaping () -> Void
     ) -> some View {
         let p = theme.palette
@@ -547,34 +525,23 @@ struct HomeView: View {
             action()
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                    ZStack(alignment: .bottomLeading) {
-                        if !p.isOLED {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-                        }
-                        VStack(alignment: .leading) {
-                            HStack {
-                                ZLogoGlyph()
-                                    .stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
-                                    .frame(width: 15, height: 15)
-                                Spacer()
-                                Image(systemName: icon)
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.9))
-                            }
-                            Spacer()
-                            Text(title)
-                                .font(.system(size: 15.5, weight: .heavy))
-                                .foregroundColor(.white)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .padding(11)
+                Group {
+                    if let cover, !cover.isEmpty {
+                        CachedAsyncImage(urlString: sizedThumb(cover, px: 340), cornerRadius: 8)
+                    } else {
+                        Image(systemName: icon)
+                            .font(.system(size: 34, weight: .medium))
+                            .foregroundColor(p.textMuted)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(p.cardFillStrong, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
+                }
                 .frame(width: 148, height: 148)
-                .modifier(ConditionalDarkGlass(enabled: p.isOLED, cornerRadius: 12))
-                .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
 
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundColor(p.textPrimary)
+                    .lineLimit(1)
                 Text(subtitle)
                     .font(.system(size: 12.5))
                     .foregroundColor(p.textMuted)
@@ -629,38 +596,6 @@ struct HomeView: View {
 }
 
 // MARK: - Search View (Liquid Glass Search Bar + Spotify-style Tilted Genre Tiles)
-
-private struct ConditionalDarkGlass: ViewModifier {
-    let enabled: Bool
-    let cornerRadius: CGFloat
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.zsDarkLiquidGlass(cornerRadius: cornerRadius)
-        } else {
-            content
-        }
-    }
-}
-
-private enum SearchFilter: String, CaseIterable, Identifiable {
-    case all = "Tout"
-    case songs = "Titres"
-    case artists = "Artistes"
-    case albums = "Albums"
-    case feats = "Feats"
-    case playlists = "Playlists"
-    var id: String { rawValue }
-}
-
-private enum SearchPhase: Equatable {
-    case idle
-    case focusedEmpty
-    case suggestions
-    case loading
-    case error
-    case results
-}
 
 struct SearchView: View {
     @EnvironmentObject private var theme: ThemeManager
@@ -1406,7 +1341,6 @@ struct SearchView: View {
                                     .frame(width: 48, height: 48)
                                     .background(p.accent)
                                     .clipShape(Circle())
-                                    .shadow(color: p.accent.opacity(0.35), radius: 8, y: 3)
                             }
                             .buttonStyle(PressScaleStyle(scale: 0.90))
                             .accessibilityLabel("Lire le meilleur résultat")
@@ -1538,7 +1472,7 @@ private struct MoodTileCard: View {
     let onTap: () -> Void
 
     private static let icons = [
-        "music.note", "flame.fill", "headphones", "sparkles",
+        "music.note", "flame.fill", "headphones", "star.fill",
         "guitars.fill", "waveform", "bolt.fill", "moon.stars.fill"
     ]
 
@@ -1552,13 +1486,7 @@ private struct MoodTileCard: View {
         Button(action: onTap) {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [baseColor.opacity(0.92), baseColor.opacity(0.55)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                    .fill(baseColor.opacity(0.85))
 
                 HStack {
                     Spacer()

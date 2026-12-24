@@ -17,8 +17,6 @@ struct ZSPalette: Equatable {
     let textMuted: Color
     let edge: Color
     let glassTint: Color
-    let glowTopLeft: Color
-    let glowTopRight: Color
 
     var isOLED: Bool { theme == .oled }
 
@@ -38,9 +36,7 @@ struct ZSPalette: Equatable {
                 textSecondary: Color(red: 0.843, green: 0.871, blue: 0.925),
                 textMuted: Color(hex: "A1A1AA"),
                 edge: Color.white.opacity(0.08),
-                glassTint: Color(red: 0.040, green: 0.068, blue: 0.160).opacity(0.84),
-                glowTopLeft: Color(red: 0.165, green: 0.357, blue: 0.941).opacity(0.22),
-                glowTopRight: Color(red: 0.478, green: 0.361, blue: 1.000).opacity(0.12)
+                glassTint: Color(red: 0.040, green: 0.068, blue: 0.160).opacity(0.84)
             )
         case .oled:
             return ZSPalette(
@@ -56,9 +52,7 @@ struct ZSPalette: Equatable {
                 textSecondary: Color(hex: "D4D4D8"),
                 textMuted: Color(hex: "8E8E93"),
                 edge: Color.white.opacity(0.065),
-                glassTint: Color.black.opacity(0.86),
-                glowTopLeft: .clear,
-                glowTopRight: .clear
+                glassTint: Color.black.opacity(0.86)
             )
         }
     }
@@ -187,27 +181,9 @@ struct ZSBackgroundView: View {
     @EnvironmentObject private var theme: ThemeManager
 
     var body: some View {
-        let p = theme.palette
-        ZStack {
-            p.bg
-            if !p.isOLED {
-                RadialGradient(
-                    colors: [p.glowTopLeft, .clear],
-                    center: .topLeading,
-                    startRadius: 10,
-                    endRadius: 380
-                )
-                RadialGradient(
-                    colors: [p.glowTopRight, .clear],
-                    center: .topTrailing,
-                    startRadius: 10,
-                    endRadius: 320
-                )
-            }
-        }
-        .drawingGroup()
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
+        theme.palette.bg
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }
 
@@ -358,7 +334,6 @@ struct ZsoundLogoMark: View {
                 .frame(width: size * 0.54, height: size * 0.54)
         }
         .frame(width: size, height: size)
-        .shadow(color: Color(red: 0.165, green: 0.357, blue: 0.941).opacity(0.35), radius: 8, y: 3)
     }
 }
 

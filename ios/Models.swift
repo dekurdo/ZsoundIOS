@@ -1520,6 +1520,25 @@ struct Failure: LocalizedError {
 
 // MARK: - Formatting helpers
 
+/// The listener's nickname: kept on this device, shown in the greeting and in the profile menu.
+enum ZSPseudo {
+    static let maxLength = 24
+
+    static func clean(_ raw: String) -> String {
+        let words = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return String(words.prefix(maxLength)).trimmingCharacters(in: .whitespaces)
+    }
+
+    static func initial(_ pseudo: String) -> String? {
+        pseudo.first { $0.isLetter || $0.isNumber }?.uppercased()
+    }
+
+    static func greeting(hour: Int, pseudo: String) -> String {
+        let hello = hour < 5 ? "Bonne nuit" : hour < 12 ? "Bonjour" : hour < 18 ? "Bon après-midi" : "Bonsoir"
+        return pseudo.isEmpty ? hello : "\(hello), \(pseudo)"
+    }
+}
+
 func formatTime(_ seconds: Double) -> String {
     guard seconds.isFinite && seconds >= 0 else { return "0:00" }
     let total = Int(seconds.rounded(.down))

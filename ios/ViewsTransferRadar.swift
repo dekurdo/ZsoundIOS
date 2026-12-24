@@ -142,7 +142,7 @@ struct ReleaseRadarDetailView: View {
             LazyVStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Image(systemName: "sparkles.rectangle.stack.fill")
+                        Image(systemName: "music.note.list")
                             .font(.system(size: 20, weight: .bold))
                             .foregroundColor(p.accentLight)
                         Text(isFriday ? "Sorties du vendredi" : "Radar des sorties")

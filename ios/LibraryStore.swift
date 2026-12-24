@@ -24,6 +24,7 @@ struct UserPreferencesSnapshot: Codable, Hashable {
     var fridayRadarNotifications: Bool?
     var zsQualityEnhancement: Bool?
     var zsQualityProfile: String?
+    var pseudo: String?
 
     init() {}
 
@@ -50,6 +51,7 @@ struct UserPreferencesSnapshot: Codable, Hashable {
         fridayRadarNotifications = try c.decodeIfPresent(Bool.self, forKey: .fridayRadarNotifications)
         zsQualityEnhancement = try c.decodeIfPresent(Bool.self, forKey: .zsQualityEnhancement)
         zsQualityProfile = try c.decodeIfPresent(String.self, forKey: .zsQualityProfile)
+        pseudo = try c.decodeIfPresent(String.self, forKey: .pseudo)
     }
 }
 
@@ -194,6 +196,10 @@ final class LibraryStore: ObservableObject {
     @Published var zsQualityEnhancement: Bool {
         didSet { UserDefaults.standard.set(zsQualityEnhancement, forKey: "zs.zsQualityEnhancement"); onPrefChanged() }
     }
+    /// Nickname shown in the greeting and in the profile menu, empty until chosen.
+    @Published var pseudo: String {
+        didSet { UserDefaults.standard.set(pseudo, forKey: "zs.pseudo"); onPrefChanged() }
+    }
     @Published var zsQualityProfile: ZSQualityProfile {
         didSet { UserDefaults.standard.set(zsQualityProfile.rawValue, forKey: "zs.zsQualityProfile"); onPrefChanged() }
     }
@@ -316,6 +322,7 @@ final class LibraryStore: ObservableObject {
         let profileRaw = UserDefaults.standard.string(forKey: "zs.zsQualityProfile")
             ?? snap?.zsQualityProfile ?? fileSnap?.zsQualityProfile
         self.zsQualityProfile = profileRaw.flatMap(ZSQualityProfile.init(rawValue:)) ?? .signature
+        self.pseudo = UserDefaults.standard.string(forKey: "zs.pseudo") ?? snap?.pseudo ?? fileSnap?.pseudo ?? ""
 
         if let payload = loadedResult.payload {
             applyPayload(payload)
@@ -413,6 +420,7 @@ final class LibraryStore: ObservableObject {
         s.fridayRadarNotifications = fridayRadarNotifications
         s.zsQualityEnhancement = zsQualityEnhancement
         s.zsQualityProfile = zsQualityProfile.rawValue
+        s.pseudo = pseudo
         return s
     }
 
@@ -576,6 +584,7 @@ final class LibraryStore: ObservableObject {
         if let v = snap.fridayRadarNotifications { fridayRadarNotifications = v }
         if let v = snap.zsQualityEnhancement { zsQualityEnhancement = v }
         if let v = snap.zsQualityProfile, let prof = ZSQualityProfile(rawValue: v) { zsQualityProfile = prof }
+        if let v = snap.pseudo.map(ZSPseudo.clean), !v.isEmpty { pseudo = v }
     }
 
     @discardableResult

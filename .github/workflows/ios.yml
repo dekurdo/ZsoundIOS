@@ -15,6 +15,10 @@ on:
         type: choice
         options: [macos-26-intel, xcode-27, macos-26, macos-15, macos-15-intel]
         default: macos-26-intel
+      ui_test:
+        description: 'Parcourir aussi l app dans le simulateur, avec captures'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -236,6 +240,37 @@ jobs:
         with:
           name: Zsound-ipa
           path: release_files/*
+
+      - name: Drive the app in the simulator
+        if: inputs.ui_test
+        run: |
+          DEVICE="$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          found = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+              if m and int(m[1]) >= 26:
+                  found += [(int(m[1]) == 26, d["name"] == "iPhone 17", d["udid"]) for d in devices if re.match(r"iPhone \d+", d["name"])]
+          print(max(found)[2])
+          ')"
+          xcodegen generate --spec project-uitest.yml
+          xcrun simctl boot "$DEVICE" && xcrun simctl bootstatus "$DEVICE"
+          STATUS=0
+          xcodebuild test -project Zsound.xcodeproj -scheme ZsoundTour -destination "id=$DEVICE" \
+            -derivedDataPath build/TourData CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
+            > tour.log 2>&1 || STATUS=$?
+          mkdir -p /tmp/zs-shots
+          grep -E "error:|Test Case" tour.log | sort -u | head -40 || true
+          xcrun simctl spawn "$DEVICE" log show --last 30m --predicate 'process == "Zsound" AND (eventMessage CONTAINS "TTFA" OR eventMessage CONTAINS "Erreur")' > /tmp/zs-shots/log.txt 2>/dev/null || true
+          cat /tmp/zs-shots/report.txt || true
+          tail -40 /tmp/zs-shots/log.txt
+          exit $STATUS
+
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.ui_test
+        with:
+          name: simulator-shots
+          path: /tmp/zs-shots
 
       # A manual run on another branch only builds and tests.
       - name: Publish GitHub Release

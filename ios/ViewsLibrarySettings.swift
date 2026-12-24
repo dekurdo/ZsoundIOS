@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-private enum LibraryFilter: String, CaseIterable, Identifiable {
+enum LibraryFilter: String, CaseIterable, Identifiable {
     case all = "Tout"
     case downloads = "Téléchargements"
     case playlists = "Playlists"
@@ -20,7 +20,7 @@ struct LibraryView: View {
     @EnvironmentObject private var nav: NavigationCoordinator
 
     @Namespace private var libAnimNS
-    @State private var filter: LibraryFilter = .all
+    private var filter: LibraryFilter { nav.libraryFilter }
     @State private var showNewPlaylist = false
     @State private var newPlaylistName = ""
 
@@ -87,7 +87,7 @@ struct LibraryView: View {
                             Button {
                                 Haptics.selection()
                                 withAnimation(.spring(response: 0.30, dampingFraction: 0.82)) {
-                                    filter = f
+                                    nav.libraryFilter = f
                                 }
                             } label: {
                                 Text(f.rawValue)
@@ -157,7 +157,7 @@ struct LibraryView: View {
 
                     if filter == .all || filter == .playlists {
                         if !library.likes.isEmpty || !library.recents.isEmpty {
-                            smartRow(title: "Découvertes de la semaine", sub: "Nouveautés choisies pour toi", icon: "sparkles", tint: .white) {
+                            smartRow(title: "Découvertes de la semaine", sub: "Nouveautés choisies pour toi", icon: "star.fill", tint: .white) {
                                 nav.push(.discoverWeekly)
                             }
                         }
@@ -330,6 +330,7 @@ struct SettingsView: View {
     @State private var cacheBytes: Int = 0
     @State private var audioCacheBytes: Int64 = 0
     @State private var audioCacheCapMB: Int = ZsoundAudioDiskCache.currentMaxSizeMB()
+    @State private var editPseudo = false
     @State private var confirmClearHistory = false
     @State private var confirmClearSearches = false
     @State private var confirmRestoreBackup = false
@@ -380,6 +381,35 @@ struct SettingsView: View {
                     .foregroundColor(p.textPrimary)
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
+
+                    settingsGroup(title: "Profil", p: p) {
+                        Button {
+                            Haptics.light()
+                            editPseudo = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                ProfileAvatar(size: 44)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Pseudo")
+                                        .font(.system(size: 12.5))
+                                        .foregroundColor(p.textMuted)
+                                    Text(library.pseudo.isEmpty ? "Choisir un pseudo" : library.pseudo)
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(p.textPrimary)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Text("Modifier")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(p.accentLight)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .pseudoEditor(isPresented: $editPseudo)
+                    }
 
                     // 1. Apparence (Zsound Bleu vs Noir pur OLED)
                     settingsGroup(title: "Apparence", p: p) {
@@ -591,7 +621,7 @@ struct SettingsView: View {
                     }
 
                     // 3. Algorithme ZS (porté de Zsound PC)
-                    settingsGroup(title: "Algorithme ZS", p: p) {
+                    settingsGroup(title: "Recommandations", p: p) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Style de recommandations")
                                 .font(.system(size: 15.5, weight: .semibold))
@@ -1348,8 +1378,8 @@ struct SettingsView: View {
 
     private func settingsGroup<Content: View>(title: String, p: ZSPalette, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(.system(size: 12, weight: .bold))
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(p.textMuted)
                 .padding(.horizontal, 20)
             VStack(spacing: 0) {
@@ -1376,14 +1406,6 @@ struct SettingsView: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(previewPalette.bg)
                         .frame(height: 62)
-                        .overlay(
-                            Group {
-                                if !previewPalette.isOLED {
-                                    RadialGradient(colors: [previewPalette.accent.opacity(0.35), .clear], center: .topLeading, startRadius: 2, endRadius: 70)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                            }
-                        )
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(selected ? p.accentLight : Color.white.opacity(0.12), lineWidth: selected ? 1.8 : 0.8)
@@ -1439,7 +1461,7 @@ struct SettingsView: View {
                         library.downloadQuality = q
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: q == .zs ? "sparkles" : (isOn ? "largecircle.fill.circle" : "circle"))
+                            Image(systemName: isOn ? "largecircle.fill.circle" : "circle")
                                 .font(.system(size: 16))
                                 .foregroundColor(isOn ? p.accentLight : p.textMuted)
                             VStack(alignment: .leading, spacing: 1) {
@@ -1494,7 +1516,7 @@ struct SettingsView: View {
                         selection.wrappedValue = q
                     } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: q == .zs ? "sparkles" : (isOn ? "largecircle.fill.circle" : "circle"))
+                            Image(systemName: isOn ? "largecircle.fill.circle" : "circle")
                                 .font(.system(size: 16))
                                 .foregroundColor(isOn ? p.accentLight : p.textMuted)
                             VStack(alignment: .leading, spacing: 1) {
@@ -1560,7 +1582,7 @@ struct SettingsView: View {
                             ZStack(alignment: .leading) {
                                 Capsule().fill(Color.white.opacity(0.08))
                                 Capsule()
-                                    .fill(LinearGradient(colors: [p.accent, p.accentLight], startPoint: .leading, endPoint: .trailing))
+                                    .fill(p.accentLight)
                                     .frame(width: max(6, geo.size.width * CGFloat(stat.scorePercent) / 100.0))
                             }
                         }
@@ -1797,25 +1819,61 @@ struct ProfileAvatar: View {
     var size: CGFloat = 36
 
     @EnvironmentObject private var theme: ThemeManager
+    @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
         let p = theme.palette
         ZStack {
-            Circle().fill(p.cardFill)
-            Image(systemName: "person.fill")
-                .font(.system(size: size * 0.42, weight: .semibold))
-                .foregroundColor(p.textMuted)
+            if let initial = ZSPseudo.initial(library.pseudo) {
+                Circle().fill(p.accent)
+                Text(initial)
+                    .font(.system(size: size * 0.44, weight: .semibold))
+                    .foregroundColor(.white)
+            } else {
+                Circle().fill(p.cardFillStrong)
+                Image(systemName: "person.fill")
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundColor(p.textSecondary)
+            }
         }
         .frame(width: size, height: size)
-        .clipShape(Circle())
-        .overlay(Circle().strokeBorder(p.isOLED ? Color.white.opacity(0.32) : p.accentLight.opacity(0.55), lineWidth: 1))
+    }
+}
+
+/// Asks for the pseudo; an empty name removes it.
+private struct PseudoEditor: ViewModifier {
+    @Binding var isPresented: Bool
+    @EnvironmentObject private var library: LibraryStore
+    @State private var text = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Ton pseudo", isPresented: $isPresented) {
+                TextField("Pseudo", text: $text)
+                    .autocorrectionDisabled()
+                Button("Annuler", role: .cancel) {}
+                Button("Enregistrer") { library.pseudo = ZSPseudo.clean(text) }
+            } message: {
+                Text("Visible seulement sur ton iPhone, \(ZSPseudo.maxLength) caractères au plus.")
+            }
+            .onChange(of: isPresented) { shown in
+                if shown { text = library.pseudo }
+            }
+    }
+}
+
+extension View {
+    func pseudoEditor(isPresented: Binding<Bool>) -> some View {
+        modifier(PseudoEditor(isPresented: isPresented))
     }
 }
 
 struct ProfileDrawer: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var nav: NavigationCoordinator
+    @EnvironmentObject private var library: LibraryStore
     @GestureState private var dragX: CGFloat = 0
+    @State private var editPseudo = false
 
     var body: some View {
         let p = theme.palette
@@ -1849,17 +1907,32 @@ struct ProfileDrawer: View {
 
     private func panel(p: ZSPalette) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                ProfileAvatar(size: 52)
-                Text("Mon Zsound")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(p.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+            Button {
+                Haptics.light()
+                editPseudo = true
+            } label: {
+                HStack(spacing: 12) {
+                    ProfileAvatar(size: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(library.pseudo.isEmpty ? "Choisir un pseudo" : library.pseudo)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundColor(p.textPrimary)
+                            .lineLimit(1)
+                        if !library.pseudo.isEmpty {
+                            Text("Modifier le pseudo")
+                                .font(.system(size: 13))
+                                .foregroundColor(p.textMuted)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 24)
+                .padding(.bottom, 18)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .padding(.bottom, 18)
+            .buttonStyle(.plain)
+            .pseudoEditor(isPresented: $editPseudo)
 
             Divider().background(p.edge)
 

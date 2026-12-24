@@ -1,0 +1,27 @@
+# The app plus the simulator tour (uitest/Tour.swift). Used only by the ui_test input of ios.yml, never for a release.
+include: [project.yml]
+
+targets:
+  ZsoundTour:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [uitest]
+    dependencies:
+      - target: Zsound
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.zsound.tour
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Zsound
+        SWIFT_VERSION: "5.0"
+
+schemes:
+  ZsoundTour:
+    build:
+      targets:
+        Zsound: all
+        ZsoundTour: [test]
+    test:
+      config: Debug
+      targets: [ZsoundTour]

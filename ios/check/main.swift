@@ -951,6 +951,9 @@ precondition(ZSQueue.enqueued(q[3], manual: [q[1]], next: [q[2]], first: true).m
 let unshuffled = ZSQueue.unshuffled([q[2], q[4], q[0], q[1]], index: 0, manual: [q[4]], original: [q[0], q[1], q[2], q[3]])
 precondition(unshuffled.queue.map(\.id) == ["a", "b", "c", "e", "d"] && unshuffled.index == 2, "original order, added track kept")
 precondition(ZSQueue.rows([q[0], q[1], q[0]]).map(\.id) == ["a#1", "b#1", "a#2"], "stable row ids")
+precondition(ZSPseudo.clean("  Alex \n  D ") == "Alex D" && ZSPseudo.clean(String(repeating: "a", count: 60)).count == ZSPseudo.maxLength, "pseudo cleaned")
+precondition(ZSPseudo.initial("· éric") == "É" && ZSPseudo.initial("") == nil, "pseudo initial")
+precondition(ZSPseudo.greeting(hour: 21, pseudo: "Alex") == "Bonsoir, Alex" && ZSPseudo.greeting(hour: 9, pseudo: "") == "Bonjour", "greeting")
 print("queue and duration checks ok")
 
 print("all iOS core checks ok")

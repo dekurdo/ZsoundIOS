@@ -90,6 +90,14 @@ final class NavigationCoordinator: ObservableObject {
     @Published var profileDrawerOpen = false
     @Published var searchFocusPulse: Int = 0
     @Published var pendingSearchQuery: String? = nil
+    @Published var libraryFilter: LibraryFilter = .all
+
+    /// Opens the library list itself (not the sub-page left open there) on `filter`.
+    func openLibrary(_ filter: LibraryFilter) {
+        libraryFilter = filter
+        libraryPath = NavigationPath()
+        tab = .library
+    }
 
     func push(_ route: NavigationRoute) {
         switch tab {
@@ -347,7 +355,7 @@ struct TrackRowView: View {
             .accessibilityLabel("Options pour \(track.title)")
         }
         .padding(.trailing, 10)
-        .modifier(SwipeToQueueModifier(tint: p.accent, state: swipe) { player.addToQueue(track) })
+        .modifier(SwipeActionModifier(kind: .queue, state: swipe) { player.addToQueue(track) })
         .contextMenu {
             Button {
                 let liked = library.toggleLike(track)
@@ -400,16 +408,30 @@ struct TrackRowView: View {
 }
 
 /// Shared by a row and its swipe: a tap is ignored during a drag and 300 ms after it, so a swipe never starts the track.
-private final class SwipeState {
+final class SwipeState {
     var ignoresTapsUntil = Date.distantPast
 }
 
-/// Swipe a track row to the right to add it to the queue. A horizontal drag is locked in early, so vertical
-/// scrolling is never blocked; only the dragged row moves, the rest of the list stays still.
-private struct SwipeToQueueModifier: ViewModifier {
-    let tint: Color
+/// Swipe a track to the right to add it to the queue, or a queue row to the left to remove it. A horizontal drag is
+/// locked in early, so vertical scrolling is never blocked; only the dragged row moves, the rest stays still.
+struct SwipeActionModifier: ViewModifier {
+    enum Kind {
+        case queue, remove
+        var direction: CGFloat { self == .queue ? 1 : -1 }
+        var tint: Color { self == .queue ? ZSPalette.forTheme(.zsound).accent : Color(hex: "D64545") }
+        var icon: String { self == .queue ? "text.line.first.and.arrowtriangle.forward" : "trash.fill" }
+        var label: String { self == .queue ? "Ajouter à la file d'attente" : "Retirer de la file d'attente" }
+    }
+
+    let kind: Kind
     let state: SwipeState
-    let onQueue: () -> Void
+    let action: () -> Void
+
+    init(kind: Kind, state: SwipeState, action: @escaping () -> Void) {
+        self.kind = kind
+        self.state = state
+        self.action = action
+    }
 
     @GestureState private var dragging = false
     @State private var offset: CGFloat = 0
@@ -418,17 +440,17 @@ private struct SwipeToQueueModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .offset(x: offset)
-            .background(alignment: .leading) {
+            .offset(x: offset * kind.direction)
+            .background(alignment: kind == .queue ? .leading : .trailing) {
                 if offset > 0 {
-                    tint
+                    kind.tint
                         .frame(width: offset)
-                        .overlay(alignment: .leading) {
-                            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                        .overlay(alignment: kind == .queue ? .leading : .trailing) {
+                            Image(systemName: kind.icon)
                                 .font(.system(size: 18, weight: .semibold))
                                 .foregroundColor(.white)
                                 .scaleEffect(offset >= threshold ? 1.12 : 0.88)
-                                .padding(.leading, 22)
+                                .padding(.horizontal, 22)
                                 .opacity(min(1, offset / threshold))
                         }
                         .animation(.spring(response: 0.22, dampingFraction: 0.7), value: offset >= threshold)
@@ -440,30 +462,48 @@ private struct SwipeToQueueModifier: ViewModifier {
                     .onChanged { value in
                         state.ignoresTapsUntil = .distantFuture
                         if horizontal == nil {
-                            horizontal = value.translation.width > 0 && abs(value.translation.width) > abs(value.translation.height) * 1.4
+                            horizontal = value.translation.width * kind.direction > 0 && abs(value.translation.width) > abs(value.translation.height) * 1.4
                         }
                         guard horizontal == true else { return }
-                        let x = max(0, value.translation.width)
+                        let x = max(0, value.translation.width * kind.direction)
                         // Rubber band past the threshold.
                         offset = x > threshold ? threshold + (x - threshold) * 0.25 : x
                     }
                     .onEnded { _ in
                         let fire = horizontal == true && offset >= threshold
                         finish()
-                        if fire { onQueue() }
+                        if fire { action() }
                     }
             )
             .onChange(of: dragging) { active in
                 // Also reached when the system cancels the drag (scroll, call), which skips onEnded.
                 if !active { DispatchQueue.main.async { finish() } }
             }
-            .accessibilityAction(named: "Ajouter à la file d'attente", onQueue)
+            .accessibilityAction(named: kind.label, action)
     }
 
     private func finish() {
         state.ignoresTapsUntil = Date().addingTimeInterval(0.3)
         horizontal = nil
         withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { offset = 0 }
+    }
+}
+
+/// A tappable track tile outside the lists (Accueil) with the same swipe to queue.
+struct QueueableTile<Content: View>: View {
+    let onTap: () -> Void
+    let onQueue: () -> Void
+    @ViewBuilder let content: Content
+    @State private var swipe = SwipeState()
+
+    var body: some View {
+        Button {
+            if Date() >= swipe.ignoresTapsUntil { onTap() }
+        } label: {
+            content
+        }
+        .buttonStyle(PressScaleStyle(scale: 0.97))
+        .modifier(SwipeActionModifier(kind: .queue, state: swipe, action: onQueue))
     }
 }
 
@@ -938,7 +978,6 @@ struct CollectionDetailView: View {
                                     .frame(width: 56, height: 56)
                                     .background(p.accent)
                                     .clipShape(Circle())
-                                    .shadow(color: p.accent.opacity(0.45), radius: 14, y: 6)
                             }
                             .buttonStyle(PressScaleStyle())
                         }
@@ -1110,7 +1149,7 @@ struct LocalCollectionView: View {
                         .multilineTextAlignment(.center)
 
                     if case .zsMix(let mix) = mode {
-                        Text(mix.subtitle + " · Algorithme ZS")
+                        Text(mix.subtitle)
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundColor(p.accentLight)
                             .multilineTextAlignment(.center)
@@ -1183,7 +1222,6 @@ struct LocalCollectionView: View {
                                     .frame(width: 56, height: 56)
                                     .background(p.accent)
                                     .clipShape(Circle())
-                                    .shadow(color: p.accent.opacity(0.45), radius: 14, y: 6)
                             }
                             .buttonStyle(PressScaleStyle())
                         }
@@ -1366,22 +1404,9 @@ struct LocalCollectionView: View {
         case .downloads:
             ZSCategoryTile(icon: "arrow.down", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .discoverWeekly:
-            ZSCategoryTile(icon: "sparkles", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
+            ZSCategoryTile(icon: "star.fill", accentTint: .white, size: 170, cornerRadius: 20, iconSize: 54)
         case .zsMix(let mix):
-            ZStack(alignment: .bottomLeading) {
-                CachedAsyncImage(urlString: sizedThumb(mix.thumbnail, px: 544), cornerRadius: 14)
-                LinearGradient(colors: [.clear, Color(hex: mix.accentHex).opacity(0.92)], startPoint: .top, endPoint: .bottom)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                VStack(alignment: .leading) {
-                    ZLogoGlyph()
-                        .stroke(.white, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
-                        .frame(width: 22, height: 22)
-                    Spacer()
-                    Text(mix.title).font(.system(size: 24, weight: .heavy)).foregroundColor(.white)
-                    Text(mix.subtitle).font(.system(size: 13)).foregroundColor(.white.opacity(0.88))
-                }
-                .padding(16)
-            }
+            CachedAsyncImage(urlString: sizedThumb(mix.thumbnail, px: 544), cornerRadius: 12)
         case .playlist:
             if tracks.count >= 4 {
                 VStack(spacing: 0) {
@@ -1569,7 +1594,7 @@ struct ArtistDetailView: View {
                                     player.playMix(from: mixSeed, title: "Mix \(artist.name)")
                                 }
                             } label: {
-                                Label("Mix", systemImage: "sparkles")
+                                Label("Mix", systemImage: "dot.radiowaves.left.and.right")
                                     .font(.system(size: 13.5, weight: .bold))
                                     .foregroundColor(p.accentLight)
                                     .padding(.horizontal, 14)

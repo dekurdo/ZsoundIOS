@@ -162,6 +162,7 @@ final class PlayerEngine: ObservableObject {
     private var activeResourceLoader: ZSAudioResourceLoaderDelegate?
     private var wasPlayingBeforeInterruption = false
     private var retryAttempt = 0
+    private let maxRetries = 8 // silent retries on a weak network before the player stops and says so
     private var retryTask: Task<Void, Never>?
     private var downgradedForWeakNetwork = false
     private var activeAuthoritativeDuration: Double?
@@ -459,13 +460,20 @@ final class PlayerEngine: ObservableObject {
         monitor.start(queue: DispatchQueue(label: "app.zsound.net"))
     }
 
+    /// A track starts on a small buffer; once it plays, a deep reserve carries it through tunnels and dead zones.
+    private func deepenBuffer() {
+        let wanted = (isCellular || isConstrained) ? 90.0 : 45.0
+        guard let item = activePlayer.currentItem, item.preferredForwardBufferDuration < wanted else { return }
+        item.preferredForwardBufferDuration = wanted
+    }
+
     private func scheduleSilentExponentialRetry(for track: Track, resumeAt: Double) {
         // Offline: keep the attempts for later, the path monitor resumes playback on reconnect.
         guard isOnline else {
             isBuffering = true
             return
         }
-        guard retryAttempt < 4 else {
+        guard retryAttempt < maxRetries else {
             isLoading = false
             isBuffering = false
             isPlaying = false
@@ -473,10 +481,10 @@ final class PlayerEngine: ObservableObject {
             updateLockScreen()
             return
         }
-        // Expired or refused address (403, 410): a new one is fetched at once. Otherwise 1, 2, 4 then 8 s.
+        // Expired or refused address (403, 410): a new one is fetched at once. Otherwise 1, 2, 4 then every 8 s (about 45 s in all).
         let refused = activePlayer.currentItem?.status == .failed
         if refused { logFailure("lecture", activePlayer.currentItem) }
-        let delaySeconds = refused && retryAttempt == 0 ? 0 : pow(2.0, Double(retryAttempt))
+        let delaySeconds = refused && retryAttempt == 0 ? 0 : min(8, pow(2.0, Double(retryAttempt)))
         retryAttempt += 1
         retryTask?.cancel()
         retryTask = Task { [weak self] in
@@ -749,8 +757,7 @@ final class PlayerEngine: ObservableObject {
                 asset = AVURLAsset(url: format.url, options: [AVURLAssetHTTPUserAgentKey: ua])
             }
             let item = AVPlayerItem(asset: asset)
-            // Weak or metered network: keep a deeper reserve so a drop does not cut the music.
-            item.preferredForwardBufferDuration = (isCellular || isConstrained) ? 30.0 : 12.0
+            item.preferredForwardBufferDuration = 10.0 // widened once playing, see deepenBuffer
             item.audioTimePitchAlgorithm = .timeDomain
             activeLoudnessDb = resolved.loudnessDb
             isCurrentTrackCached = false
@@ -1016,7 +1023,7 @@ final class PlayerEngine: ObservableObject {
                 } else if status == .failed {
                     self.fallbackTask?.cancel()
                     self.fallbackTask = nil
-                    if self.retryAttempt < 4 {
+                    if self.retryAttempt < self.maxRetries {
                         self.scheduleSilentExponentialRetry(for: track, resumeAt: max(resumeAt, self.currentTime))
                         return
                     }
@@ -1609,6 +1616,7 @@ final class PlayerEngine: ObservableObject {
                 lastSecondCounted = whole
                 listenedSeconds += 1
                 library.addListeningSeconds(1)
+                if whole % 5 == 0 { deepenBuffer() }
                 if whole % 15 == 0 { retryAttempt = 0 } // playback is healthy again
             }
         }
