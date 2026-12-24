@@ -597,6 +597,25 @@ struct HomeView: View {
 
 // MARK: - Search View (Liquid Glass Search Bar + Spotify-style Tilted Genre Tiles)
 
+private enum SearchFilter: String, CaseIterable, Identifiable {
+    case all = "Tout"
+    case songs = "Titres"
+    case artists = "Artistes"
+    case albums = "Albums"
+    case feats = "Feats"
+    case playlists = "Playlists"
+    var id: String { rawValue }
+}
+
+private enum SearchPhase: Equatable {
+    case idle
+    case focusedEmpty
+    case suggestions
+    case loading
+    case error
+    case results
+}
+
 struct SearchView: View {
     @EnvironmentObject private var theme: ThemeManager
     @EnvironmentObject private var player: PlayerEngine
