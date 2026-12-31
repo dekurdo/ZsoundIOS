@@ -1,3 +1,5 @@
-- Recherche réparée : correction du blocage européen sur les requêtes anonymes, gestion propre des annulations lors de la saisie rapide, journalisation détaillée des erreurs et repli automatique si un filtre strict ne renvoie aucun résultat
-- Titres affichés nettoyés partout (Accueil, Recherche, Playlists, File d'attente, Mini-lecteur, Plein écran, Écran verrouillé) : retrait de (avec ...), (feat. ...), (ft. ...), (with ...), (Official Audio/Video), (Clip officiel) et - Topic tout en conservant tous les artistes sur la ligne artiste
-- Résolution officielle renforcée : priorité stricte aux titres studio et pochettes carrées, rejet des clips/live/remix/slowed/reverb/speed up/nightcore/lyrics/karaoke/instrumental/cover/mashup sauf demande explicite, vérification de la durée (±6 s) et réactualisation en arrière-plan des entrées de cache obsolètes
+- Nouveau logo interne ZS minimaliste, géométrique et monochrome (blanc sur noir pur #000000)
+- Barre de navigation flottante Liquid Glass pur sombre avec liseré spéculaire fin 1px et pilule active en verre dépoli gris/translucide
+- Écran d'accueil modernisé avec pilules de filtre (Tout, Musique, Mix) et raccourcis compacts
+- Recherche instantanée sans faux message d'erreur réseau lors de la frappe rapide
+- Déduplication canonique stricte (artiste + titre + version, ±12 s) et cache de recherche local persistant (24 h)
