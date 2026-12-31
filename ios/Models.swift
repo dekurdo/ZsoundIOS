@@ -1311,7 +1311,7 @@ struct MoodGroup: Identifiable, Hashable, Sendable {
     let items: [MoodItem]
 }
 
-struct SearchResults: Hashable, Sendable {
+struct SearchResults: Codable, Hashable, Sendable {
     let top: CollectionItem?
     let songs: [Track]
     let artists: [CollectionItem]
