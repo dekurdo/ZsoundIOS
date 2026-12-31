@@ -22,6 +22,15 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "0.0.13.5",
+          "buildVersion": "26",
+          "date": "2026-12-31",
+          "localizedDescription": "- Nouveau logo interne ZS minimaliste, géométrique et monochrome (blanc sur noir pur #000000)\n- Barre de navigation flottante Liquid Glass pur sombre avec liseré spéculaire fin 1px et pilule active en verre dépoli gris/translucide\n- Écran d'accueil modernisé avec pilules de filtre (Tout, Musique, Mix) et raccourcis compacts\n- Recherche instantanée sans faux message d'erreur réseau lors de la frappe rapide\n- Déduplication canonique stricte (artiste + titre + version, ±12 s) et cache de recherche local persistant (24 h)",
+          "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.5/Zsound.ipa",
+          "size": 3591910,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "0.0.13.3",
           "buildVersion": "25",
           "date": "2026-12-22",
@@ -146,15 +155,6 @@
           "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.2/Zsound.ipa",
           "size": 3200378,
           "minOSVersion": "16.0"
-        },
-        {
-          "version": "0.0.10.1",
-          "buildVersion": "11",
-          "date": "2026-12-17",
-          "localizedDescription": "- Radar des sorties corrigé : tri chronologique strict par date décroissante, fenêtre fraîcheur 30 jours sans vieux albums, type unique (Single / EP / Album) + date relative, vrais feats inclus et pull-to-refresh réel sans cache\n- Actions rapides dans le Radar : bouton Play direct et menu « ... » discret à la place de la silhouette\n- Page Single / Album façon Spotify (thème OLED Zsound) : dégradé ambiant extrait de la couleur dominante de la pochette vers #000000, titres et métadonnées alignés à gauche, mini-avatars empilés + artistes en feat cliquables et badge « Aujourd'hui · Dernière sortie »\n- Lecteur plein écran : défilement du titre long contenu proprement dans l'écran sans débordement latéral des boutons\n- Lisibilité & optimisation : fond flouté du mini-lecteur et de la barre d'onglets plus opaque, cache couleur dominante avec nettoyage mémoire et économie batterie",
-          "downloadURL": "https://github.com/2dekur/zsmobile/releases/download/v0.0.10.1/Zsound.ipa",
-          "size": 3159470,
-          "minOSVersion": "16.0"
         }
       ],
       "screenshotURLs": [],
@@ -163,11 +163,11 @@
         "entitlements": [],
         "privacy": {}
       },
-      "version": "0.0.13.3",
-      "versionDate": "2026-12-22",
-      "versionDescription": "- Lecture plus fiable : les adresses audio refusées par YouTube ne sont plus utilisées, et un nouvel essai part aussitôt.\n- Vraies durées, titres et pochettes des sons officiels à la place de ceux des clips, y compris dans tes likes et playlists.\n- Glisser un titre vers la droite l'ajoute à la file d'attente sans jamais le lancer.\n- File d'attente : poignée à droite pour déplacer un titre, croix pour le retirer, et tes ajouts restent en premier même en aléatoire.\n- Un même son n'apparaît plus en double dans la file, les mix et les playlists.\n- Téléchargements et mise en cache plus rapides.",
-      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.3/Zsound.ipa",
-      "size": 3557899
+      "version": "0.0.13.5",
+      "versionDate": "2026-12-31",
+      "versionDescription": "- Nouveau logo interne ZS minimaliste, géométrique et monochrome (blanc sur noir pur #000000)\n- Barre de navigation flottante Liquid Glass pur sombre avec liseré spéculaire fin 1px et pilule active en verre dépoli gris/translucide\n- Écran d'accueil modernisé avec pilules de filtre (Tout, Musique, Mix) et raccourcis compacts\n- Recherche instantanée sans faux message d'erreur réseau lors de la frappe rapide\n- Déduplication canonique stricte (artiste + titre + version, ±12 s) et cache de recherche local persistant (24 h)",
+      "downloadURL": "https://github.com/dekurdo/ZsoundIOS/releases/download/v0.0.13.5/Zsound.ipa",
+      "size": 3591910
     }
   ],
   "news": []
