@@ -607,13 +607,14 @@ enum AudioVersionFilter {
 
         for (idx, tr) in tracks.enumerated() {
             guard seenIds.insert(tr.id).inserted else { continue }
-            let baseKey = normalizedBaseKey(title: tr.title, artist: tr.artist)
+            let tags = versionTags(tr.title).sorted().joined(separator: ",")
+            let baseKey = "\(normalizedBaseKey(title: tr.title, artist: tr.artist))|\(tags)"
             let score = studioScore(track: tr, query: query)
             let clean = cleanedTrack(tr)
 
             if var list = bucketsByKey[baseKey] {
                 if let matchIdx = list.firstIndex(where: { existing in
-                    existing.track.seconds == 0 || clean.seconds == 0 || abs(existing.track.seconds - clean.seconds) <= 3
+                    existing.track.seconds == 0 || clean.seconds == 0 || abs(existing.track.seconds - clean.seconds) <= 12
                 }) {
                     if score > list[matchIdx].score {
                         list[matchIdx] = Entry(track: clean, score: score, order: list[matchIdx].order)

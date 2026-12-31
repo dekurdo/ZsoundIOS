@@ -47,14 +47,12 @@ struct FloatingLiquidTabBar: View {
                 let lensH: CGFloat = isDragging ? 60 : 48
 
                 let lensShape = Capsule(style: .continuous)
-                let lensTint: Color = p.isOLED
-                    ? Color.white.opacity(isDragging ? 0.26 : 0.18)
-                    : p.accent.opacity(isDragging ? 0.38 : 0.28)
-                let lensRim: Color = p.isOLED ? Color.white.opacity(0.22) : p.accentLight.opacity(0.30)
+                let lensTint: Color = Color.white.opacity(isDragging ? 0.22 : 0.14)
+                let lensRim: Color = Color.white.opacity(isDragging ? 0.26 : 0.18)
                 Color.clear
                     .frame(width: lensW, height: lensH)
                     .glassEffect(.regular.tint(lensTint).interactive(), in: lensShape)
-                    .overlay(lensShape.strokeBorder(lensRim, lineWidth: 0.5).allowsHitTesting(false))
+                    .overlay(lensShape.strokeBorder(lensRim, lineWidth: 0.6).allowsHitTesting(false))
                     .glassEffectID("tabLens", in: tabGlassNS)
                     .offset(x: lensX - width / 2)
                     .opacity(activeTab == .settings ? 0 : 1)
@@ -79,8 +77,8 @@ struct FloatingLiquidTabBar: View {
                         }
                         .foregroundColor(
                             isDragging
-                                ? (prox > 0.45 ? (p.isOLED ? .white : p.accentLight) : p.textMuted)
-                                : (isSelected ? (p.isOLED ? .white : p.textPrimary) : p.textMuted)
+                                ? (prox > 0.45 ? .white : Color.white.opacity(0.54))
+                                : (isSelected ? .white : Color.white.opacity(0.54))
                         )
                         .scaleEffect(iconScale)
                         .frame(width: slotWidth, height: barHeight)

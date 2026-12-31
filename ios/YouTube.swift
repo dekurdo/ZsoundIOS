@@ -31,6 +31,28 @@ actor ResponseCache {
         let page: ArtistPage
     }
 
+    private struct DiskSearchEnvelope: Codable {
+        let savedAt: Date
+        let results: SearchResults
+    }
+
+    private static let searchCacheDir: URL? = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let dir = base?.appendingPathComponent("zs_search_cache", isDirectory: true)
+        if let dir {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }()
+
+    private static func diskSearchURL(for key: String) -> URL? {
+        let safe = key.map { c -> Character in
+            c.isLetter || c.isNumber || c == "-" || c == "_" ? c : "_"
+        }
+        let name = String(safe.prefix(80))
+        return searchCacheDir?.appendingPathComponent("\(name)_\(abs(key.hashValue)).json")
+    }
+
     private static let artistCacheDir: URL? = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         let dir = base?.appendingPathComponent("zs_artist_cache", isDirectory: true)
@@ -105,14 +127,28 @@ actor ResponseCache {
 
     func getSearch(_ query: String) -> SearchResults? {
         let key = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let hit = searches[key], hit.exp > Date() else { return nil }
-        return hit.value
+        guard !key.isEmpty else { return nil }
+        if let hit = searches[key], hit.exp > Date() {
+            return hit.value
+        }
+        if let url = Self.diskSearchURL(for: key),
+           let data = try? Data(contentsOf: url),
+           let env = try? JSONDecoder().decode(DiskSearchEnvelope.self, from: data),
+           Date().timeIntervalSince(env.savedAt) < 86400 {
+            searches[key] = (env.results, Date().addingTimeInterval(600))
+            return env.results
+        }
+        return nil
     }
     func setSearch(_ query: String, _ value: SearchResults) {
         let key = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !key.isEmpty else { return }
         if searches.count > 80 { searches.removeAll(keepingCapacity: true) }
         searches[key] = (value, Date().addingTimeInterval(600))
+        if let url = Self.diskSearchURL(for: key),
+           let data = try? JSONEncoder().encode(DiskSearchEnvelope(savedAt: Date(), results: value)) {
+            try? data.write(to: url, options: .atomic)
+        }
     }
 
     func getRadio(_ key: String) -> [Track]? {
@@ -162,6 +198,10 @@ actor ResponseCache {
         studioUpgradeCache.removeAll()
         officialSongCache.removeAll()
         if let dir = Self.artistCacheDir {
+            try? FileManager.default.removeItem(at: dir)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        if let dir = Self.searchCacheDir {
             try? FileManager.default.removeItem(at: dir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }

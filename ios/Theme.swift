@@ -193,13 +193,25 @@ struct ZSGlassSurfaceModifier: ViewModifier {
     var isCapsule: Bool = false
     var interactive: Bool = false
     var tint: Color? = nil
-    var borderOpacity: Double = 0.14
+    var borderOpacity: Double = 0.24
 
     func body(content: Content) -> some View {
         let p = theme.palette
-        // OLED: neutral smoked glass. Blue: same glass with a light accent tint.
-        let glass = Glass.regular.tint(tint ?? (p.isOLED ? Color.black.opacity(0.28) : p.accent.opacity(0.18)))
-        let rim = p.isOLED ? Color.white.opacity(borderOpacity) : p.accentLight.opacity(max(0.22, borderOpacity))
+        // Deep dark translucent Liquid Glass (YouTube-style pure dark glass) with subtle specular 1px rim.
+        let glass = Glass.regular.tint(tint ?? (p.isOLED ? Color.black.opacity(0.58) : p.accent.opacity(0.22)))
+        let rimTop = p.isOLED ? Color.white.opacity(borderOpacity) : p.accentLight.opacity(max(0.26, borderOpacity))
+        let rimMid = Color.white.opacity(0.03)
+        let rimBot = p.isOLED ? Color.white.opacity(borderOpacity * 0.52) : p.accentLight.opacity(borderOpacity * 0.58)
+        let rim = LinearGradient(
+            stops: [
+                .init(color: rimTop, location: 0.0),
+                .init(color: rimMid, location: 0.28),
+                .init(color: rimMid, location: 0.72),
+                .init(color: rimBot, location: 1.0),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
         if isCapsule {
             surface(content, glass: glass, rim: rim, in: Capsule(style: .continuous))
         } else {
@@ -207,10 +219,11 @@ struct ZSGlassSurfaceModifier: ViewModifier {
         }
     }
 
-    private func surface(_ content: Content, glass: Glass, rim: Color, in shape: some InsettableShape) -> some View {
-        content
+    private func surface(_ content: Content, glass: Glass, rim: LinearGradient, in shape: some InsettableShape) -> some View {
+        let onePx = 1.0 / max(1.0, UIScreen.main.scale)
+        return content
             .glassEffect(interactive ? glass.interactive() : glass, in: shape)
-            .overlay(shape.strokeBorder(rim, lineWidth: 0.5).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(rim, lineWidth: max(0.5, onePx)).allowsHitTesting(false))
     }
 }
 
@@ -294,16 +307,28 @@ struct PressScaleStyle: ButtonStyle {
 
 // MARK: - Brand Logo & Animated Equalizer
 
-struct ZLogoGlyph: Shape {
+struct ZSLogoGlyph: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let sx = rect.width / 520.0
-        let sy = rect.height / 520.0
-        let pt = { (x: CGFloat, y: CGFloat) in CGPoint(x: rect.minX + (x - 252) * sx, y: rect.minY + (y - 252) * sy) }
-        path.move(to: pt(318, 318))
-        path.addLine(to: pt(706, 318))
-        path.addLine(to: pt(318, 706))
-        path.addLine(to: pt(706, 706))
+        let w = rect.width
+        let h = rect.height
+        let pt = { (x: CGFloat, y: CGFloat) in CGPoint(x: rect.minX + x * w, y: rect.minY + y * h) }
+
+        // Geometric Z (left)
+        path.move(to: pt(0.04, 0.16))
+        path.addLine(to: pt(0.43, 0.16))
+        path.addLine(to: pt(0.04, 0.84))
+        path.addLine(to: pt(0.43, 0.84))
+
+        // Geometric S (right)
+        path.move(to: pt(0.95, 0.24))
+        path.addQuadCurve(to: pt(0.76, 0.15), control: pt(0.95, 0.15))
+        path.addQuadCurve(to: pt(0.57, 0.31), control: pt(0.57, 0.15))
+        path.addQuadCurve(to: pt(0.76, 0.50), control: pt(0.57, 0.46))
+        path.addQuadCurve(to: pt(0.96, 0.69), control: pt(0.96, 0.54))
+        path.addQuadCurve(to: pt(0.76, 0.85), control: pt(0.96, 0.85))
+        path.addQuadCurve(to: pt(0.57, 0.76), control: pt(0.57, 0.85))
+
         return path
     }
 }
@@ -314,24 +339,14 @@ struct ZsoundLogoMark: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.24, green: 0.48, blue: 1.0),
-                            Color(red: 0.14, green: 0.32, blue: 0.88),
-                            Color(red: 0.08, green: 0.18, blue: 0.56),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(Color.black)
                 .overlay(
                     RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7)
+                        .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
                 )
-            ZLogoGlyph()
-                .stroke(.white, style: StrokeStyle(lineWidth: size * 0.16, lineCap: .round, lineJoin: .round))
-                .frame(width: size * 0.54, height: size * 0.54)
+            ZSLogoGlyph()
+                .stroke(.white, style: StrokeStyle(lineWidth: max(1.6, size * 0.115), lineCap: .round, lineJoin: .round))
+                .frame(width: size * 0.62, height: size * 0.56)
         }
         .frame(width: size, height: size)
     }

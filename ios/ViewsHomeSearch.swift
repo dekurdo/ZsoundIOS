@@ -18,6 +18,13 @@ struct HomeView: View {
     @State private var becauseKey: String = ""
     @State private var isLoading = false
     @State private var loadError: String?
+    @State private var homeFilter: HomeFilter = .all
+
+    private enum HomeFilter: String, CaseIterable {
+        case all = "Tout"
+        case music = "Musique"
+        case mix = "Mix"
+    }
 
     private var greeting: String {
         ZSPseudo.greeting(hour: Calendar.current.component(.hour, from: Date()), pseudo: library.pseudo)
@@ -56,8 +63,9 @@ struct HomeView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 12) {
+                    ZsoundLogoMark(size: 30)
                     Text(greeting)
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 25, weight: .bold))
                         .foregroundColor(p.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -74,6 +82,32 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
+
+                HStack(spacing: 8) {
+                    ForEach(HomeFilter.allCases, id: \.self) { f in
+                        let selected = homeFilter == f
+                        Button {
+                            Haptics.selection()
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                homeFilter = f
+                            }
+                        } label: {
+                            Text(f.rawValue)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundColor(selected ? .white : p.textSecondary)
+                                .padding(.horizontal, 16)
+                                .frame(height: 34)
+                                .background(selected ? p.accent : p.cardFillStrong)
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(selected ? p.accentLight.opacity(0.35) : p.edge, lineWidth: 0.7)
+                                )
+                        }
+                        .buttonStyle(PressScaleStyle(scale: 0.96))
+                    }
+                }
+                .padding(.horizontal, 16)
 
                 HStack(spacing: 8) {
                     quickAccess("heart.fill", "Titres likés", p: p) { nav.push(.liked) }
@@ -204,15 +238,17 @@ struct HomeView: View {
                 }
 
                 // Conçu pour toi (Découvertes de la semaine, Mix du moment, En boucle, Favoris oubliés)
-                if !library.likes.isEmpty || !library.recents.isEmpty {
+                if homeFilter != .music, (!library.likes.isEmpty || !library.recents.isEmpty) {
                     forYouSection(p: p)
                 }
 
                 // Radar des sorties (vendredi / nouveautés artistes suivis)
-                ReleaseRadarSection()
+                if homeFilter != .music {
+                    ReleaseRadarSection()
+                }
 
                 // Mix artistes (ZS Mix + affinités artistes)
-                if !mixes.isEmpty {
+                if homeFilter != .music, !mixes.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Mix artistes")
                             .font(.system(size: 20, weight: .bold))
@@ -273,7 +309,7 @@ struct HomeView: View {
 
                 // "Reprendre" (resume recent tracks)
                 let resumeList = library.resumeTracks(limit: 16)
-                if !resumeList.isEmpty {
+                if homeFilter != .mix, !resumeList.isEmpty {
                     ShelfView(
                         shelf: Shelf(id: "home-recents", title: "Reprendre", tracks: resumeList),
                         onOpenCollection: { nav.push(.collection($0)) },
@@ -285,7 +321,9 @@ struct HomeView: View {
                 }
 
                 // Home editorial shelves
-                if isLoading && activeShelves.isEmpty {
+                if homeFilter == .mix {
+                    EmptyView()
+                } else if isLoading && activeShelves.isEmpty {
                     ForEach(0..<2, id: \.self) { _ in
                         VStack(alignment: .leading, spacing: 10) {
                             ShimmerBox(cornerRadius: 6).frame(width: 160, height: 20).padding(.horizontal, 16)
@@ -877,11 +915,8 @@ struct SearchView: View {
                     }
                 } catch {
                     if Task.isCancelled || Self.isCancellation(error) { return }
-                    Logger(subsystem: "app.zsound.proto", category: "Search").error("Instant search failed for '\(trimmed, privacy: .public)': \(String(describing: error), privacy: .public)")
+                    Logger(subsystem: "app.zsound.proto", category: "Search").debug("Instant search skipped for '\(trimmed, privacy: .public)': \(String(describing: error), privacy: .public)")
                     isSearching = false
-                    if results == nil {
-                        searchError = "Recherche impossible. Vérifie ta connexion."
-                    }
                 }
             }
             searchTask = instantTask
